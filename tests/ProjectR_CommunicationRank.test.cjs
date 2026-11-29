@@ -422,7 +422,7 @@ const sharedArgs = o => ({ resultVariableId: String(SHARED_RESULT), completedSwi
 const rankCommand = (w, key, minimum) => callCommand(w, PLUGIN, "RaiseRankToMinimum", sharedArgs({ characterKey: key, minimumRank: String(minimum) }));
 const readCommand = (w, key) => callCommand(w, PLUGIN, "ReadRank", sharedArgs({ characterKey: key, outputVariableId: String(SHARED_OUTPUT) }));
 
-test("【9a】出荷の設定と変数の空き: 120 枠(名前は未設定)・登録は4件だけ・105〜120 は未登録・101〜110 を「変数の操作」で書くイベントは無い・ほかのプラグインの設定と重ならない", () => {
+test("【9a】出荷の設定と変数の空き: 120 枠(名前は未設定)・登録は4件だけ・105〜120 は未登録・101〜110 を「変数の操作」で書くイベントは無い(例外は、109 に結果を書く報酬コマンドの直前で 109 を 0 に戻す操作だけ)・ほかのプラグインの設定と重ならない", () => {
     const w = shipped(), system = w.ctx.$dataSystem;
     assert.equal(system.variables.length, 121, "変数は 1〜120"); assert.ok(system.variables.every(name => name === ""), "名前は付けていない");
     const file = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "data", "System.json"), "utf8")); assert.equal(file.variables.length, 121);
@@ -430,7 +430,32 @@ test("【9a】出荷の設定と変数の空き: 120 枠(名前は未設定)・�
     assert.deepEqual(plain(CR(w).problems()), []); assert.deepEqual(plain(CR(w).rankVariableIds()), [101, 102, 103, 104]);
     setVar(w, 120, 7); assert.equal(getVar(w, 120), 7); setVar(w, 121, 7); assert.equal(getVar(w, 121), 0, "範囲外には書けない");
     const writers = [];
-    const scan = (list, where) => { for (const c of list || []) if (c.code === 122 && c.parameters[1] >= 101 && c.parameters[0] <= 110) writers.push(where); };
+    // 例外は1種類だけ: 結果コードを 109 に書く報酬コマンド(ProjectR_RingRewards の入手・強化)の直前(同じ深さの次の命令)で、109 を定数の 0 に戻す操作。
+    //   報酬イベントの手順。コマンドが何も書かなかったときに、前の成功の値を残さないため。
+    const REWARD_COMMANDS = ["AcquireRing", "RaiseSkillLevel"];
+    const isResultReset = (list, i) => {
+        const reset = list[i], next = list[i + 1];
+        return JSON.stringify(reset.parameters) === JSON.stringify([109, 109, 0, 0, 0]) && !!next && next.code === 357 && next.indent === reset.indent &&
+            next.parameters[0] === "ProjectR_RingRewards" && REWARD_COMMANDS.includes(next.parameters[1]) && next.parameters[3]?.resultVariableId === "109";
+    };
+    const scan = (list, where) => { (list || []).forEach((c, i) => { if (c.code === 122 && c.parameters[1] >= 101 && c.parameters[0] <= 110 && !isResultReset(list, i)) writers.push(where); }); };
+    // 例外が広がっていないこと: ほかの番号・値・加算・範囲指定・変数からの代入と、直後が「109 に結果を書く報酬コマンド」でない 0 戻しは、引き続き見つける
+    const call = (plugin, name, resultVariableId, indent = 0) => ({ code: 357, indent, parameters: [plugin, name, "", { resultVariableId }] });
+    const set = (parameters, indent = 0) => ({ code: 122, indent, parameters });
+    const reward = call("ProjectR_RingRewards", "RaiseSkillLevel", "109"), zero = () => set([109, 109, 0, 0, 0]);
+    for (const [label, list] of [...[[101, 101, 0, 0, 0], [104, 104, 0, 0, 1], [105, 105, 0, 0, 0], [110, 110, 0, 0, 0], [109, 109, 0, 0, 1], [109, 109, 1, 0, 0], [109, 109, 0, 1, 101], [108, 109, 0, 0, 0], [109, 110, 0, 0, 0], [1, 120, 0, 0, 0]].map(p => [JSON.stringify(p), [set(p), reward]]),
+        ["直後にコマンドがない", [zero()]],
+        ["直後がコマンドでない(台詞を挟む)", [zero(), { code: 101, indent: 0, parameters: ["", 0, 0, 2, ""] }, reward]],
+        ["直後のコマンドが同じ深さにない", [zero(), call("ProjectR_RingRewards", "RaiseSkillLevel", "109", 1)]],
+        ["報酬コマンドが別の変数に書く", [zero(), call("ProjectR_RingRewards", "RaiseSkillLevel", "108")]],
+        ["報酬コマンドが結果を書かない", [zero(), call("ProjectR_RingRewards", "AcquireRing", "0")]],
+        ["報酬でないコマンド(通信ランク)が 109 に書く", [zero(), call("ProjectR_CommunicationRank", "RaiseRank", "109")]],
+        ["ほかのプラグインが 109 に書く", [zero(), call("x", "RaiseSkillLevel", "109")]],
+        ["報酬プラグインの知らないコマンド", [zero(), call("ProjectR_RingRewards", "RaiseSkillLevelX", "109")]]]) {
+        const before = writers.length; scan(list, label); assert.equal(writers.length, before + 1, "見つける: " + label);
+    }
+    for (const name of ["RaiseSkillLevel", "AcquireRing"]) { const before = writers.length; scan([zero(), call("ProjectR_RingRewards", name, "109")], name); assert.equal(writers.length, before, "認める例外: " + name); }
+    writers.length = 0;
     for (const f of fs.readdirSync(path.join(__dirname, "..", "data")).filter(x => /^(Map\d+|CommonEvents|Troops)\.json$/.test(x))) {
         const data = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "data", f), "utf8"));
         if (Array.isArray(data)) data.filter(Boolean).forEach(o => (o.pages ? o.pages.forEach(p => scan(p.list, f)) : scan(o.list, f)));
