@@ -28,6 +28,8 @@
 
 ## 3. 薙ぎ払い(`hermes_sweep`)
 
+この節は**カード版(手札から使う単発の攻撃)**の説明です。指輪の枠に入れた**フィールド版の3段コンボは、レベル効果が違います**(Lv2: 3段目を先端に当てた敵へ +50 / Lv3: 加えて全3段の自然なクリティカル率が1.5倍)。フィールド版は `docs/ProjectR_FieldCombat.md` の「薙ぎ払い(hermes_sweep)」を参照してください。
+
 - マウス方向(発動の瞬間に固定)へ、プレイヤー中心から **190度 x 半径4マス**の扇。
 - 当たり判定は実際の幾何: 敵Eventの攻撃判定矩形(`ProjectR_CombatOcclusion.eventPolygon`)と扇の重なり。190度は凸ではないので95度の2つの凸な扇に分け、`hasLineToPolygon(from, polygon, {radius, clipPolygon})` で判定する。壁(Region 255 / `<VisionWall>` / `<CombatWall>` / 通行不能タイルの縁)を通る敵には当たらない。固定のEvent IDは使わない。
 - 各敵に1発動につき1回だけダメージ。ダメージは固定値(通常の剣/銃の武器ダメージとは別。絶の強化の対象外)。

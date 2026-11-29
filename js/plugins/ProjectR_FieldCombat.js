@@ -385,6 +385,12 @@
  *   左クリック(またはJ)  薙ぎ払いの近接3段コンボ(見た目は Hermes の「薙ぎ払い」の VFX = hermes_sweep.staff + ケーリュケイオン)。1クリック=ちょうど1回の斬撃: 1段目 → 2段目 → 3段目(強撃。反対側にもう1回の扇 = 一回転、ダメージ倍率 ComboFinisherDamage。VFX は2回)→ 1段目へ戻る。当たり判定は、見た目の杖の残像と同じ扇(半径 4・190°・時計回りに約0.25秒)。
  *                        押しっぱなしでは進まない(押し直すたびに1段)。前の斬撃から ComboTimeout 秒を過ぎると1段目に戻る。
  *                        斬撃は既存の ProjectRSwordSystem.swing(sector オプションの扇形の判定。当たったときのダメージ・追跡は既存)。装備が銃でも斬撃は出る(ダメージは装備中の武器の攻撃力)。
+ *                        【レベル効果】指輪ロードアウトの枠に入れた薙ぎ払い(hermes_sweep)は、保存されたレベルで変わる(どの枠でも同じ)。
+ *                          Lv1: 上の3段コンボのまま。
+ *                          Lv2: 3段目を扇の先端(外側1マス)に当てると、その敵へ +50(敵ごとに1回。クリティカル・3段目の倍率の後に足し、2倍にならない。回避なら付かない)。
+ *                          Lv3: Lv2 に加えて、全3段の自然なクリティカル率が1.5倍(例: 10% → 15%。ほかの加算の効果はその後。上限100%)。
+ *                          カード版の薙ぎ払い(単発。Lv3 はクリティカル率+50ポイント)とは別。旧い固定の左クリックには、レベル効果はない。
+ *                          +50 と 1.5倍はフィールド版だけの固定値(このPluginの中)。カード版の Lv2 / Lv3 の設定を変えても変わらない。
  *   右クリック  既存の銃(ProjectRGunSystem.fire)をマウスの方向へ1発。ブラウザの右クリックメニューは出さない。銃を装備していなければ何も起きない
  *   R         リロード(既存の ProjectRGunSystem.requestReload。弾薬・リロード時間・満タン/ストック無しの扱いは既存のまま)
  *   Q         奥義 = Ultimate(UltimateActivation。実際のゲージが満タンのときだけ。ゲージは与ダメージでたまる)
@@ -1019,6 +1025,41 @@
         if (heavy) rt.fx.push({ at: rt.frame + HEAVY_SECOND_DELAY, degree: ((degree + 180) % 360 + 360) % 360 });        // 強撃は、反対側へもう1回(一回転)
     };
     const hasSweepVfx = () => !!safe(() => root.ProjectRPresentationVfx && typeof root.ProjectRPresentationVfx.play === "function", false);
+    // ---- 薙ぎ払いのレベル効果(指輪ロードアウトの hermes_sweep の3段コンボだけ。旧い固定の左クリック・カード版・SOUL には使わない) ----
+    //   Lv1: 3段コンボのまま。
+    //   Lv2: 3段目で扇の先端に触れた敵へ +50(tipBonus)。敵ごとに1回。クリティカル・3段目の倍率の後に足し(2倍・3倍にしない)、回避なら0。
+    //   Lv3: Lv2 に加えて、全3段の「自然なクリティカル率」を critScale 倍(加算の効果はその後。0〜100%)。
+    //   tipBonus と critScale はフィールド版だけの値なので、ここに持つ。カード版の設定(ProjectR_CardBalance の hermes_sweep の Lv2 / Lv3)を変えても、フィールド版は変わらない。
+    //   受け付けた斬撃だけを、斬撃の番号ごとに覚える(拒否されたクリックでも上書きされる rt.combo.last は読まない)。レベルは斬撃を受け付けた時の保存値。セーブには何も足さない。
+    //   足すのは ProjectR_CardModifiers の命中の窓口(registerHitHook)。確定クリティカル・絶の強化・ストレングスとの組み合わせは、その窓口の規則のまま。
+    //   命中の判定・攻撃の間隔・Cooldown は変えない(先端かどうかは、ProjectR_HermesSweep の扇の形で調べるだけ)。
+    const SWEEP_LEVEL_RULE = Object.freeze({ tipLevel: 2, tipStep: COMBO.max, tipBonus: 50, critLevel: 3, critScale: 1.5, hookId: "ProjectR_FieldCombat.sweepLevel", remember: 8 });
+    const sweepSwings = new Map();                                   // "sword:番号" -> { tipBonus, critScale, center, aims }
+    const sweepTipHit = (swing, eventId) => safe(() => {
+        const geometry = root.ProjectRHermesSweep.geometry, polygon = root.ProjectR.CombatOcclusion.eventPolygon($gameMap.event(eventId));
+        return swing.aims.some(aim => geometry.touches(swing.center, aim, polygon, true).tip);          // 強撃は2回の扇(合わせて一回転)のどちらかで先端に触れたら先端
+    }, false);
+    const sweepLevelHook = Object.freeze({
+        prepare(context) {
+            const swing = context && context.kind === "weapon" && context.attackId ? sweepSwings.get(context.attackId) : null;
+            if (!swing) return null;
+            const flat = swing.tipBonus > 0 && sweepTipHit(swing, context.eventId) ? swing.tipBonus : 0;
+            return flat > 0 || swing.critScale !== 1 ? { flat, critChanceScale: swing.critScale } : null;
+        }
+    });
+    const rememberSweepSwing = (swung, step, def) => {
+        if (!ringMode()) return;
+        const level = cardLevelOf("hermes_sweep");
+        const tipBonus = level >= SWEEP_LEVEL_RULE.tipLevel && step === SWEEP_LEVEL_RULE.tipStep ? SWEEP_LEVEL_RULE.tipBonus : 0;
+        const critScale = level >= SWEEP_LEVEL_RULE.critLevel ? SWEEP_LEVEL_RULE.critScale : 1;
+        if (!tipBonus && critScale === 1) return;
+        if (safe(() => root.ProjectRCardModifiers.registerHitHook(SWEEP_LEVEL_RULE.hookId, sweepLevelHook), false) !== true) return;
+        // 扇の中心は、判定(SwordSystem)が覚えた中心。扇形の判定を使わないとき(VFXが無い)は、いまの主人公の中心。命中はこの後のフレームなので、ここで覚えれば間に合う。
+        const active = safe(() => root.ProjectRSwordSystem.getActiveSweeps().find(r => r.serial === swung.serial), null);
+        const center = active ? active.center : safe(() => { const p = $gamePlayer.centerPositionPoint(); return { x: p.x, y: p.y }; }, null);
+        sweepSwings.set(`sword:${swung.serial}`, { tipBonus, critScale, center, aims: def.heavy ? [swung.degree, swung.degree + 180] : [swung.degree] });
+        while (sweepSwings.size > SWEEP_LEVEL_RULE.remember) sweepSwings.delete(sweepSwings.keys().next().value);   // 同時に出ている斬撃は多くても2つ
+    };
     // 近接3段コンボの1段(SwordSystem の斬撃)。旧い固定の左クリックも、指輪ロードアウトの薙ぎ払い(hermes_sweep)も、同じこの経路(どのキーでも同じ。単発のカード版は使わない)。
     const sweepClick = (source = "api") => {
         let result = null;
@@ -1036,6 +1077,7 @@
             if (swung && swung.ok) {
                 const c = rt.combo;
                 c.swings++; c.lastAt = rt.frame;
+                rememberSweepSwing(swung, next, def);                                                  // レベル効果は、受け付けた斬撃の番号に結び付ける
                 if (hasSweepVfx()) sweepPresentation(Number.isFinite(swung.degree) ? swung.degree : 0, !!def.heavy);
                 if (next >= COMBO.max) { c.step = 0; c.finishers++; c.finisherAt = rt.frame; }         // 3段目(強撃)のあとは、1段目へ戻る
                 else c.step = next;
