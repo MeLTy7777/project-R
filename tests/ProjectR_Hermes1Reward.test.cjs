@@ -3,180 +3,32 @@
 // 実エンジン(本物の Game_Interpreter + 全plugin)で、実際のマップファイルのイベントを、決定キー(このプロジェクトは F)で実行する。
 // Map012 は開発専用。公開(配布用の出力)の前に除外または削除する(マップのメモ欄にも記載)。
 // 出現条件のセルフスイッチB は、本編の M1(指輪入手)がまだ無いための仮の代わり。実機(MZ)の起動・見た目は Node では扱わない。
+// 台本の検査と実行の補助は、Hermes-2 と共通の tests/ProjectR_HermesRewardFixture.cjs。
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const { buildWorld } = require("./RealEngineHarness.cjs");
+const F = require("./ProjectR_HermesRewardFixture.cjs");
+const { project, read, json, MAP, VAR, TARGET, MAP_FILE, clone, hasLevel, skillIds, level, setLevel, calls, giveToAlly, giveBack, snapshot, diff, raisedEntries, save, load, raisedText, buildWorld } = F;
 
-const project = path.resolve(__dirname, "..");
-const read = file => fs.readFileSync(path.join(project, file), "utf8");
-const json = file => JSON.parse(read(file));
-
-const MAP = 12, REWARD = 1, STAND_IN = 2, VAR = 109, TARGET = 2;
+const REWARD = 1, STAND_IN = 2;
 const SKILLS = [["hermes_sweep", "薙ぎ払い"], ["hermes_issen", "一閃"], ["hermes_strength", "ストレングス"]];
-const IDS = SKILLS.map(s => s[0]);
 const ZETSU = "hermes_zetsu";
-const hasLevel = (id, n) => `(ProjectRCardDeck.getPersistentData().cardOwnership["${id}"] || {}).level >= ${n}`;
-const MAP_FILE = json("data/Map012.json");
-const clone = v => JSON.parse(JSON.stringify(v));
+const suite = F({ reward: REWARD, standIn: STAND_IN, skills: SKILLS });
+const { IDS, rewardList, checkReward, checkStandIn, world, talk, levels, selfSwitch, pageOf } = suite;
+const SCENE = "ひとりで、技の使い方を確かめる。", FINAL = "三つの使い方を、確かめ終えた。", DONE_TALK = "三つの使い方は、もう確かめた。";
 
 let passed = 0;
 function test(name, fn) { fn(); console.log(`ok ${++passed} - ${name}`); }
 
-// ---------------------------------------------------------------- 台本の静的な検査 ----------------------------------------------------------------
-// 分岐(111)の、then と else の範囲
-function branchOf(list, at) {
-    const indent = list[at].indent; let elseAt = -1;
-    for (let i = at + 1; i < list.length; i++) {
-        if (list[i].indent !== indent) continue;
-        if (list[i].code === 411) elseAt = i;
-        if (list[i].code === 412) return { then: list.slice(at + 1, elseAt < 0 ? i : elseAt), otherwise: elseAt < 0 ? null : list.slice(elseAt + 1, i), end: i };
-    }
-    throw new Error("分岐の終わりがない");
-}
-const isScript = (c, code) => !!c && c.code === 111 && c.parameters[0] === 12 && c.parameters[1] === code;
-const stops = commands => !!commands && commands.some(c => c.code === 115);
-
-// 報酬イベント(1ページ目)の問題を列挙する。空なら、決めた順番・ID・完了の位置のとおり。
-function checkReward(list) {
-    const problems = [], bad = text => problems.push(text);
-    const ALLOWED = new Set([0, 101, 401, 108, 408, 111, 411, 412, 115, 122, 123, 357, 657]);   // 台詞・分岐・中断・変数・セルフスイッチ・Pluginコマンドだけ
-    for (const c of list) if (!ALLOWED.has(c.code)) bad("使わないはずの命令 " + c.code);
-    const scripts = [`!ProjectRCardDeck.hasPlayerRing("hermes")`, `String(ProjectRCardDeck.getRingOwner("hermes")).startsWith("actor:")`,
-        ...IDS.flatMap(id => [`!(${hasLevel(id, TARGET)})`, hasLevel(id, TARGET)]), IDS.map(id => `(${hasLevel(id, TARGET)})`).join(" && ")];
-    for (const c of list) if (c.code === 111 && c.parameters[0] === 12 && !scripts.includes(c.parameters[1])) bad("想定外の条件 " + c.parameters[1]);
-    for (const c of list) if (c.code === 122 && JSON.stringify(c.parameters) !== JSON.stringify([VAR, VAR, 0, 0, 0])) bad("変数の操作は 0109 = 0 だけ " + JSON.stringify(c.parameters));
-    const calls = list.map((c, i) => [c, i]).filter(([c]) => c.code === 357);
-    if (calls.length !== IDS.length) bad("強化の呼び出しは3回: " + calls.length);
-    calls.forEach(([c, i], k) => {
-        const id = IDS[k], [plugin, command, , args] = c.parameters;
-        if (plugin !== "ProjectR_RingRewards" || command !== "RaiseSkillLevel") bad(`呼び出し${k + 1}のコマンド`);
-        if (JSON.stringify(args) !== JSON.stringify({ skillId: id, targetLevel: String(TARGET), resultVariableId: String(VAR), completedSwitchId: "0" })) bad(`呼び出し${k + 1}の引数 ${JSON.stringify(args)}`);
-        const reset = list[i - 1], guard = list[i - 2];
-        if (!reset || reset.code !== 122 || JSON.stringify(reset.parameters) !== JSON.stringify([VAR, VAR, 0, 0, 0])) bad(`呼び出し${k + 1}の直前に 0109 = 0 がない`);
-        if (!isScript(guard, `!(${hasLevel(id, TARGET)})`)) bad(`呼び出し${k + 1}の前のレベル確認が ${id} でない`);
-        let n = i + 1; while (list[n] && list[n].code === 657) n++;
-        const result = list[n];
-        if (!result || result.code !== 111 || JSON.stringify(result.parameters) !== JSON.stringify([1, VAR, 0, 1, 0])) { bad(`呼び出し${k + 1}の直後に「0109 が 1」の分岐がない`); return; }
-        const outer = branchOf(list, n);
-        if (!stops(outer.otherwise)) bad(`呼び出し${k + 1}の失敗で中断しない`);
-        if (!isScript(list[n + 1], hasLevel(id, TARGET))) { bad(`呼び出し${k + 1}の後のレベル確認が ${id} でない`); return; }
-        if (!stops(branchOf(list, n + 1).otherwise)) bad(`呼び出し${k + 1}のレベル確認の失敗で中断しない`);
-    });
-    const finals = list.map((c, i) => [c, i]).filter(([c]) => isScript(c, IDS.map(id => `(${hasLevel(id, TARGET)})`).join(" && ")));
-    const marks = list.map((c, i) => [c, i]).filter(([c]) => c.code === 123);
-    if (finals.length !== 1) bad("3技の最後の確認は1回");
-    if (marks.length !== 1 || JSON.stringify(marks[0][0].parameters) !== JSON.stringify(["A", 0])) bad("完了の記録はセルフスイッチA を1回");
-    if (finals.length === 1 && marks.length === 1) {
-        const body = branchOf(list, finals[0][1]).then.filter(c => c.code !== 0);
-        const last = body[body.length - 1];
-        if (!last || last.code !== 123 || !body.slice(0, -1).some(c => c.code === 101)) bad("完了の記録は、最後の台詞の後(成功の分岐の最後)");
-        if (calls.length && !(finals[0][1] > calls[calls.length - 1][1])) bad("最後の確認は、3回の強化の後");
-    }
-    return problems;
-}
-function checkStandIn(list) {
-    const problems = [], ALLOWED = new Set([0, 101, 401, 102, 402, 404, 108, 408, 111, 412, 115, 355]);
-    for (const c of list) if (!ALLOWED.has(c.code)) problems.push("使わないはずの命令 " + c.code);
-    const first = list.findIndex(c => ![108, 408].includes(c.code));
-    if (!isScript(list[first], "!$gameTemp.isPlaytest()") || !stops(branchOf(list, first).then)) problems.push("最初にテストプレイ以外を中断する");
-    const scripts = list.filter(c => c.code === 355).map(c => c.parameters[0]);
-    const expected = [true, false].map(on => `$gameSelfSwitches.setValue([${MAP}, ${REWARD}, "B"], ${on});`);          // 書き込み先は固定の番号
-    if (JSON.stringify(scripts) !== JSON.stringify(expected)) problems.push("書き換えは報酬イベントのセルフスイッチBだけ " + JSON.stringify(scripts));
-    return problems;
-}
-const rewardList = MAP_FILE.events[REWARD].pages[0].list;
-
-// ---------------------------------------------------------------- 実行の補助 ----------------------------------------------------------------
-function world({ ring = true, standIn = true, playtest = false, edit = null } = {}) {
-    const w = buildWorld({ playtest });                             // 試験環境の既定はテストプレイなので、毎回指定する(ロードで作り直される Game_Temp にも反映)
-    assert.deepEqual(w.failures, [], "全プラグインが読み込める");
-    w.enterMap(MAP, 11, 6);
-    const ctx = w.ctx;
-    if (edit) {                                                   // 書き間違いの試験: 読み込んだイベントをメモリ上だけで差し替える
-        const event = clone(MAP_FILE.events[REWARD]); edit(event);
-        ctx.$dataMap.events[REWARD] = w.run(`(${JSON.stringify(event)})`); ctx.DataManager.extractMetadata(ctx.$dataMap.events[REWARD]);
-        ctx.$gameMap._events[REWARD] = new ctx.Game_Event(MAP, REWARD); ctx.$gameTemp.initCharacterTempDatas(); ctx.$gameMap.initMapCharactersCache(); ctx.$gamePlayer.setupCollideTriggerEventIds();
-    }
-    if (ring) assert.equal(ctx.ProjectRCardDeck.assignRingToPlayer("hermes").ok, true);
-    assert.equal(ctx.$gameTemp.isPlaytest(), playtest);
-    if (standIn) ctx.$gameSelfSwitches.setValue([MAP, REWARD, "B"], true);
-    w.frames(3);
-    w.calls = []; w.fake = null;
-    const original = ctx.PluginManager.callCommand;
-    ctx.PluginManager.callCommand = function(interpreter, plugin, name, args) {
-        const before = ctx.$gameVariables.value(VAR);
-        const result = w.fake && w.fake(name, args) ? undefined : original.apply(this, arguments);
-        if (plugin === "ProjectR_RingRewards") w.calls.push({ name, skillId: args.skillId, before, after: ctx.$gameVariables.value(VAR) });
-        return result;
-    };
-    return w;
-}
-// 対象のイベントの1マス下に立って上を向き、F で話しかける。台詞は1つずつ送る(hook で台詞の途中の出来事を起こせる。choose は選択肢の番号)。
-function talk(w, { target = REWARD, choose = null, hook = null, abortOn = null } = {}) {
-    const ctx = w.ctx, spot = MAP_FILE.events[target], messages = [];
-    w.placePlayer(spot.x, spot.y + 1); ctx.$gamePlayer.setDirection(8); w.frames(2);
-    assert.equal(ctx.Input.keyMapper[70], "ok");
-    w.keyDown("KeyF", 70); w.frames(1); w.keyUp("KeyF", 70);
-    let idle = 0;
-    for (let i = 0; i < 900 && idle < 4; i++) {
-        if (ctx.$gameMessage.isBusy()) {
-            const text = ctx.$gameMessage.allText(); messages.push(text.replace(/^【開発用[^】]*】/, ""));
-            if (hook) hook(text, w);
-            if (abortOn && text.includes(abortOn)) {               // イベントがここで打ち切られた(完了まで進まない)場合
-                ctx.$gameMap._interpreter.clear(); ctx.$gameMessage.clear(); ctx.$gameMap.event(target).unlock(); w.frames(2); return messages;
-            }
-            if (ctx.$gameMessage.isChoice()) { assert.notEqual(choose, null, "選択肢"); ctx.$gameMessage.onChoice(choose); }
-            ctx.$gameMessage.clear();
-        }
-        w.frames(1);
-        idle = ctx.$gameMap.isEventRunning() || ctx.$gameMap.isAnyEventStarting() || ctx.$gameMessage.isBusy() ? 0 : idle + 1;
-    }
-    assert.ok(idle >= 4, "イベントが終わる");
-    return messages;
-}
-const skillIds = w => Array.from(w.ctx.ProjectRRingRewards.validSkillIds());
-const level = (w, id) => (w.ctx.ProjectRCardDeck.getPersistentData().cardOwnership[id] || {}).level || 1;
-const levels = w => IDS.map(id => level(w, id));
-const setLevel = (w, id, n) => assert.equal(w.ctx.ProjectRCardDeck.setCardLevel(id, n).ok, true, id);
-const selfSwitch = (w, ch, event = REWARD) => w.ctx.$gameSelfSwitches.value([MAP, event, ch]);
-const pageOf = w => w.ctx.$gameMap.event(REWARD)._pageIndex;
-const calls = w => w.calls.map(c => `${c.skillId.replace("hermes_", "")}=${c.after}`);
-const giveToAlly = w => { w.ctx.$gameSystem._projectRCardDeckData.ringOwnershipState.hermes = "actor:2"; };   // 製品の指輪は仲間へ渡せないので、保存データを直接書き換える
-const giveBack = w => assert.equal(w.ctx.ProjectRCardDeck.assignRingToPlayer("hermes").ok, true);
-// 保存される状態の全体を平らにして比べる(予定外の変化を見つける)
-function snapshot(w) {
-    const ctx = w.ctx, out = {};
-    const flat = (value, key) => { if (value && typeof value === "object") for (const k of Object.keys(value).filter(k => k !== "@")) flat(value[k], key + "." + k);   // "@" はセーブ形式が付けるクラス名の印
-        else if (value !== undefined && value !== null && value !== 0 && value !== false && value !== "") out[key] = value; };
-    flat(clone(ctx.$gameSystem), "system"); flat(clone(ctx.$gameParty), "party"); flat(clone(ctx.$gameActors), "actors");
-    flat(clone(ctx.$gameVariables._data), "var"); flat(clone(ctx.$gameSwitches._data), "switch"); flat(clone(ctx.$gameSelfSwitches._data), "self");
-    for (const id of skillIds(w)) out["level:" + id] = level(w, id);
-    return out;
-}
-const diff = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => a[k] !== b[k]).sort().map(k => `${k}: ${a[k] === undefined ? "-" : a[k]} -> ${b[k] === undefined ? "-" : b[k]}`);
-// 強化で変わってよいもの: その技の保存レベルだけ(保存データの場所と、読み出した値の両方に現れる)
-const raisedEntries = (ids, before) => ids.flatMap(id => [`system._projectRCardDeckData.cardOwnership.${id}.level: ${before["system._projectRCardDeckData.cardOwnership." + id + ".level"] ?? "-"} -> ${TARGET}`, `level:${id}: ${before["level:" + id]} -> ${TARGET}`]);
-const save = w => w.ctx.JsonEx.stringify(w.ctx.DataManager.makeSaveContents());
-function load(w, text) {
-    const ctx = w.ctx;
-    ctx.DataManager.createGameObjects(); ctx.DataManager.extractSaveContents(ctx.JsonEx.parse(text));
-    ctx.$gameMap.clearCustomEventHitboxCaches(); ctx.$gameMap.clearPassageCache(); ctx.$gameMap.initializePassCache();      // 実機の Scene_Map.start と同じ作り直し
-    ctx.$gameTemp.initCharacterTempDatas(); ctx.$gameMap.initMapCharactersCache(); ctx.$gamePlayer.setupCollideTriggerEventIds();
-    ctx.$gameMap.requestRefresh(); w.frames(3);
-}
-const SCENE = "ひとりで、技の使い方を確かめる。", FINAL = "三つの使い方を、確かめ終えた。", DONE_TALK = "三つの使い方は、もう確かめた。";
-const raisedText = label => `${label}が Lv${TARGET} になった。`;
-
 // ---------------------------------------------------------------- テスト ----------------------------------------------------------------
-test("データ: MapInfos の 12番 DEV_Hermes1Reward と Map012 が対応し、イベントは2つ。戦闘・遭遇の設定はない", () => {
+test("データ: MapInfos の 12番 DEV_Hermes1Reward と Map012 が対応する(イベントは4つで、Hermes-1 は1番と2番)。戦闘・遭遇の設定はない", () => {
     const infos = json("data/MapInfos.json");
     assert.deepEqual([infos[MAP].id, infos[MAP].name], [MAP, "DEV_Hermes1Reward"]);
     infos.forEach((info, i) => { if (info) assert.equal(info.id, i, "MapInfos は番号の位置に置く"); });
     const orders = infos.filter(Boolean).map(i => i.order);
     assert.equal(new Set(orders).size, orders.length, "並び順は重ならない");
     assert.equal(MAP_FILE.data.length, MAP_FILE.width * MAP_FILE.height * 6);
-    assert.deepEqual(MAP_FILE.events.map(e => e && e.id), [null, REWARD, STAND_IN]);
+    assert.deepEqual(MAP_FILE.events.map(e => e && e.id), [null, REWARD, STAND_IN, 3, 4]);
     assert.deepEqual(MAP_FILE.encounterList, []);
     assert.ok(MAP_FILE.note.includes("開発用マップ") && MAP_FILE.note.includes("公開(配布用の出力)の前に") && MAP_FILE.note.includes("除外または削除"), "開発専用の注意書き");
     assert.ok(!/[<>]/.test(MAP_FILE.note), "プラグインが読むメモのタグ(戦闘マップなど)は付けない");
@@ -261,14 +113,7 @@ test("M1 の仮の代わり: テストプレイ以外では何も変えない。
     talk(w, { target: STAND_IN, choose: 1 });
     assert.deepEqual([diff(before, snapshot(w)), pageOf(w)], [[], -1], "OFF で元に戻る");
     // 切り替えイベントを別のマップで実行しても(エディターで写して使った場合)、そのマップのセルフスイッチは変わらない
-    const copy = buildWorld({ playtest: true }); copy.enterMap(4, 12, 25); copy.frames(3);
-    copy.ctx.$gameMap._interpreter.setup(copy.run(`(${JSON.stringify(MAP_FILE.events[STAND_IN].pages[0].list)})`), 1);
-    for (let i = 0; i < 200 && (copy.ctx.$gameMap._interpreter.isRunning() || copy.ctx.$gameMessage.isBusy()); i++) {
-        if (copy.ctx.$gameMessage.isBusy()) { if (copy.ctx.$gameMessage.isChoice()) copy.ctx.$gameMessage.onChoice(0); copy.ctx.$gameMessage.clear(); }
-        copy.frames(1);
-    }
-    assert.equal(copy.ctx.$gameMap.mapId(), 4);
-    assert.deepEqual(Object.keys(copy.ctx.$gameSelfSwitches._data), [`${MAP},${REWARD},B`], "書くのは12番マップの1番イベントのBだけ");
+    assert.deepEqual(suite.runStandInElsewhere(), [`${MAP},${REWARD},B`], "書くのは12番マップの1番イベントのBだけ");
 });
 
 test("指輪の所持: 持っていなければ案内だけ。仲間が持っていれば戻すよう案内。どちらも強化を呼ばず、何も変えない", () => {
@@ -319,35 +164,11 @@ test("セーブとロード: 仮の M1・レベル・完了の記録が保存さ
     assert.deepEqual([levels(w), selfSwitch(w, "A"), calls(w).slice(3)], [[2, 2, 2], true, ["sweep=1", "issen=1", "strength=1"]]);
 });
 
-// 失敗を起こす場所: k 番目の技の直前に出る台詞(1番目は場面、2番目以降は前の技の成功)
-const cueBefore = k => (k === 0 ? SCENE : raisedText(SKILLS[k - 1][1]));
-function partialFailure(kind, k) {
-    const w = world(); let fired = false;
-    const cause = { ally: () => giveToAlly(w), battle: () => { w.ctx.$gameParty._inBattle = true; } }[kind];
-    const code = { ally: -6, battle: -4 }[kind];
-    const messages = talk(w, { hook: text => { if (!fired && text.includes(cueBefore(k))) { fired = true; cause(); } } });
-    const label = `${kind} ${k + 1}番目`;
-    const doneBefore = IDS.map((_, i) => (i < k ? 2 : 1));
-    assert.deepEqual(calls(w), IDS.slice(0, k + 1).map((id, i) => `${id.replace("hermes_", "")}=${i < k ? 1 : code}`), label + ": 失敗で止まり、後の技は呼ばない");
-    assert.deepEqual([levels(w), selfSwitch(w, "A"), pageOf(w)], [doneBefore, false, 0], label + ": 済んだ分は残り、完了にしない");
-    assert.ok(messages.includes(kind === "ally" ? "指輪を主人公へ戻してから、もう一度。" : "戦闘の後で、もう一度。"), label);
-    assert.ok(messages[messages.length - 1].includes(`${SKILLS[k][1]}を強化できないので、ここで終わります。`), label);
-    assert.ok(!messages.includes(FINAL), label);
-    if (kind === "battle") w.ctx.$gameParty._inBattle = false;
-    const midway = save(w); load(w, midway);
-    assert.deepEqual([levels(w), selfSwitch(w, "A")], [doneBefore, false], label + ": 途中の状態がセーブ・ロードで残る");
-    if (kind === "ally") giveBack(w);
-    const from = w.calls.length;
-    const retry = talk(w);
-    assert.deepEqual(calls(w).slice(from), IDS.slice(k).map(id => `${id.replace("hermes_", "")}=1`), label + ": やり直しは残りの技だけ");
-    assert.deepEqual(retry, [SCENE, ...SKILLS.slice(k).map(s => raisedText(s[1])), FINAL], label);
-    assert.deepEqual([levels(w), selfSwitch(w, "A")], [[2, 2, 2], true], label);
-}
 test("途中の失敗(指輪が仲間へ。-6): 1・2・3番目のどこで失敗しても、そこで止まり、済んだ分を残して、後でやり直せる", () => {
-    for (let k = 0; k < 3; k++) partialFailure("ally", k);
+    for (let k = 0; k < 3; k++) suite.partialFailure("ally", k, { scene: SCENE, final: FINAL });
 });
 test("途中の失敗(戦闘中。-4): 1・2・3番目のどこで失敗しても、そこで止まり、済んだ分を残して、後でやり直せる", () => {
-    for (let k = 0; k < 3; k++) partialFailure("battle", k);
+    for (let k = 0; k < 3; k++) suite.partialFailure("battle", k, { scene: SCENE, final: FINAL });
 });
 
 test("結果 1 と目標レベルの両方が必要: 結果だけ 1・結果 2・コマンドが何もしない(前の 1 が残っていても)・失敗の値は、どれも中断して完了にしない", () => {
