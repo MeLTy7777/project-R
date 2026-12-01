@@ -1,7 +1,8 @@
 "use strict";
-// Hermes の Lv2 報酬イベント(開発用マップ DEV_Hermes1Reward = data/Map012.json)のテストの共通部品。テスト専用で、ゲームには含まれない。
+// Hermes の Lv2・Lv3 報酬イベント(開発用マップ DEV_Hermes1Reward = data/Map012.json)のテストの共通部品。テスト専用で、ゲームには含まれない。
 //   台本の静的な検査と、実エンジン(本物の Game_Interpreter + 全plugin)でイベントを実行する補助。
 //   使い方: require("./ProjectR_HermesRewardFixture.cjs")({ reward: 報酬イベント番号, standIn: M1の切り替えイベント番号, skills: [[技ID, 名前], ...](処理する順) })
+//   Lv3 の組は target: 3 を足す。台本に「区切りの仮の条件(セルフスイッチC)」と「同じ技の Lv2 を取得済み」の確認があることも調べる。
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -46,7 +47,8 @@ function snapshot(w) {
 }
 const diff = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => a[k] !== b[k]).sort().map(k => `${k}: ${a[k] === undefined ? "-" : a[k]} -> ${b[k] === undefined ? "-" : b[k]}`);
 // 強化で変わってよいもの: その技の保存レベルだけ(保存データの場所と、読み出した値の両方に現れる)
-const raisedEntries = (ids, before) => ids.flatMap(id => [`system._projectRCardDeckData.cardOwnership.${id}.level: ${before["system._projectRCardDeckData.cardOwnership." + id + ".level"] ?? "-"} -> ${TARGET}`, `level:${id}: ${before["level:" + id]} -> ${TARGET}`]);
+const raisedEntriesFor = (target, ids, before) => ids.flatMap(id => [`system._projectRCardDeckData.cardOwnership.${id}.level: ${before["system._projectRCardDeckData.cardOwnership." + id + ".level"] ?? "-"} -> ${target}`, `level:${id}: ${before["level:" + id]} -> ${target}`]);
+const raisedEntries = (ids, before) => raisedEntriesFor(TARGET, ids, before);
 const save = w => w.ctx.JsonEx.stringify(w.ctx.DataManager.makeSaveContents());
 function load(w, text) {
     const ctx = w.ctx;
@@ -55,11 +57,15 @@ function load(w, text) {
     ctx.$gameTemp.initCharacterTempDatas(); ctx.$gameMap.initMapCharactersCache(); ctx.$gamePlayer.setupCollideTriggerEventIds();
     ctx.$gameMap.requestRefresh(); w.frames(3);
 }
-const raisedText = label => `${label}が Lv${TARGET} になった。`;
+const raisedTextFor = (target, label) => `${label}が Lv${target} になった。`;
+const raisedText = label => raisedTextFor(TARGET, label);
 
-module.exports = function rewardSuite({ reward, standIn, skills }) {
+module.exports = function rewardSuite({ reward, standIn, skills, target = TARGET }) {
     const IDS = skills.map(s => s[0]);
-    const allSkillsScript = IDS.map(id => `(${hasLevel(id, TARGET)})`).join(" && ");
+    const prerequisite = target === 3 ? 2 : null;                     // Lv3 は、同じ技の Lv2 を取得済みであること
+    const allSkillsScript = IDS.map(id => `(${hasLevel(id, target)})`).join(" && ");
+    const anyPrerequisiteScript = prerequisite && `!(${IDS.map(id => `(${hasLevel(id, prerequisite)})`).join(" || ")})`;
+    const raised = label => raisedTextFor(target, label);
 
     // 報酬イベント(1ページ目)の問題を列挙する。空なら、決めた順番・ID・完了の位置のとおり。
     function checkReward(list) {
@@ -67,24 +73,43 @@ module.exports = function rewardSuite({ reward, standIn, skills }) {
         const ALLOWED = new Set([0, 101, 401, 108, 408, 111, 411, 412, 115, 122, 123, 357, 657]);   // 台詞・分岐・中断・変数・セルフスイッチ・Pluginコマンドだけ
         for (const c of list) if (!ALLOWED.has(c.code)) bad("使わないはずの命令 " + c.code);
         const scripts = [`!ProjectRCardDeck.hasPlayerRing("hermes")`, `String(ProjectRCardDeck.getRingOwner("hermes")).startsWith("actor:")`,
-            ...IDS.flatMap(id => [`!(${hasLevel(id, TARGET)})`, hasLevel(id, TARGET)]), allSkillsScript];
+            ...IDS.flatMap(id => [`!(${hasLevel(id, target)})`, hasLevel(id, target)]), allSkillsScript,
+            ...(prerequisite ? [anyPrerequisiteScript, ...IDS.map(id => hasLevel(id, prerequisite))] : [])];
         for (const c of list) if (c.code === 111 && c.parameters[0] === 12 && !scripts.includes(c.parameters[1])) bad("想定外の条件 " + c.parameters[1]);
+        // スクリプト以外の条件は「0109 の値」と、Lv3 の「区切りの仮の条件(セルフスイッチC が OFF)」だけ
+        const STORY_GATE = JSON.stringify([2, "C", 1]);
+        for (const c of list) if (c.code === 111 && ![1, 12].includes(c.parameters[0]) && !(prerequisite && JSON.stringify(c.parameters) === STORY_GATE)) bad("想定外の条件の種類 " + JSON.stringify(c.parameters));
+        if (prerequisite) {
+            const first = list.findIndex(c => ![108, 408].includes(c.code));
+            if (!list[first] || list[first].code !== 111 || JSON.stringify(list[first].parameters) !== STORY_GATE || !stops(branchOf(list, first).then)) bad("最初に、区切りの仮の条件が OFF なら中断する");
+            const gates = list.map((c, i) => [c, i]).filter(([c]) => isScript(c, anyPrerequisiteScript));
+            const scene = list.findIndex(c => c.code === 101 && c.indent === 0), call = list.findIndex(c => c.code === 357);
+            if (gates.length !== 1 || !stops(branchOf(list, gates[0][1]).then) || !(branchOf(list, gates[0][1]).end < scene && scene < call)) bad(`場面の前に、Lv${prerequisite} の技が1つも無ければ中断する`);
+        }
         for (const c of list) if (c.code === 122 && JSON.stringify(c.parameters) !== JSON.stringify([VAR, VAR, 0, 0, 0])) bad("変数の操作は 0109 = 0 だけ " + JSON.stringify(c.parameters));
         const found = list.map((c, i) => [c, i]).filter(([c]) => c.code === 357);
         if (found.length !== IDS.length) bad(`強化の呼び出しは${IDS.length}回: ` + found.length);
         found.forEach(([c, i], k) => {
             const id = IDS[k], [plugin, command, , args] = c.parameters;
             if (plugin !== "ProjectR_RingRewards" || command !== "RaiseSkillLevel") bad(`呼び出し${k + 1}のコマンド`);
-            if (JSON.stringify(args) !== JSON.stringify({ skillId: id, targetLevel: String(TARGET), resultVariableId: String(VAR), completedSwitchId: "0" })) bad(`呼び出し${k + 1}の引数 ${JSON.stringify(args)}`);
-            const reset = list[i - 1], guard = list[i - 2];
+            if (JSON.stringify(args) !== JSON.stringify({ skillId: id, targetLevel: String(target), resultVariableId: String(VAR), completedSwitchId: "0" })) bad(`呼び出し${k + 1}の引数 ${JSON.stringify(args)}`);
+            const reset = list[i - 1], guard = list[i - (prerequisite ? 3 : 2)];
             if (!reset || reset.code !== 122 || JSON.stringify(reset.parameters) !== JSON.stringify([VAR, VAR, 0, 0, 0])) bad(`呼び出し${k + 1}の直前に 0109 = 0 がない`);
-            if (!isScript(guard, `!(${hasLevel(id, TARGET)})`)) bad(`呼び出し${k + 1}の前のレベル確認が ${id} でない`);
+            if (!isScript(guard, `!(${hasLevel(id, target)})`)) bad(`呼び出し${k + 1}の前のレベル確認が ${id} でない`);
+            if (prerequisite) {                                       // 0109 = 0 と呼び出しは「同じ技の Lv2 を取得済み」の分岐の中。外側(else)では呼ばず、止めない
+                if (!isScript(list[i - 2], hasLevel(id, prerequisite))) bad(`呼び出し${k + 1}の前に ${id} の Lv${prerequisite} の確認がない`);
+                else {
+                    const pre = branchOf(list, i - 2), other = pre.otherwise;
+                    if (!(pre.end > i && pre.then.includes(c))) bad(`呼び出し${k + 1}が Lv${prerequisite} の確認の中にない`);
+                    if (!other || other.some(x => [122, 357, 115, 123].includes(x.code)) || !other.some(x => x.code === 101)) bad(`呼び出し${k + 1}: Lv${prerequisite} がまだの技は、案内だけして飛ばす`);
+                }
+            }
             let n = i + 1; while (list[n] && list[n].code === 657) n++;
             const result = list[n];
             if (!result || result.code !== 111 || JSON.stringify(result.parameters) !== JSON.stringify([1, VAR, 0, 1, 0])) { bad(`呼び出し${k + 1}の直後に「0109 が 1」の分岐がない`); return; }
             const outer = branchOf(list, n);
             if (!stops(outer.otherwise)) bad(`呼び出し${k + 1}の失敗で中断しない`);
-            if (!isScript(list[n + 1], hasLevel(id, TARGET))) { bad(`呼び出し${k + 1}の後のレベル確認が ${id} でない`); return; }
+            if (!isScript(list[n + 1], hasLevel(id, target))) { bad(`呼び出し${k + 1}の後のレベル確認が ${id} でない`); return; }
             if (!stops(branchOf(list, n + 1).otherwise)) bad(`呼び出し${k + 1}のレベル確認の失敗で中断しない`);
         });
         const finals = list.map((c, i) => [c, i]).filter(([c]) => isScript(c, allSkillsScript));
@@ -99,20 +124,21 @@ module.exports = function rewardSuite({ reward, standIn, skills }) {
         }
         return problems;
     }
-    // M1 の仮の代わりの切り替えイベント: テストプレイ専用で、この報酬イベントのセルフスイッチB だけを固定の番号で書き換える
-    function checkStandIn(list) {
+    // 仮の条件の切り替えイベント(B = M1、C = 区切り): テストプレイ専用で、この報酬イベントの1つのセルフスイッチだけを固定の番号で書き換える
+    function checkStandIn(list, letter = "B") {
         const problems = [], ALLOWED = new Set([0, 101, 401, 102, 402, 404, 108, 408, 111, 412, 115, 355]);
         for (const c of list) if (!ALLOWED.has(c.code)) problems.push("使わないはずの命令 " + c.code);
         const first = list.findIndex(c => ![108, 408].includes(c.code));
         if (!isScript(list[first], "!$gameTemp.isPlaytest()") || !stops(branchOf(list, first).then)) problems.push("最初にテストプレイ以外を中断する");
         const scripts = list.filter(c => c.code === 355).map(c => c.parameters[0]);
-        const expected = [true, false].map(on => `$gameSelfSwitches.setValue([${MAP}, ${reward}, "B"], ${on});`);
-        if (JSON.stringify(scripts) !== JSON.stringify(expected)) problems.push("書き換えは自分の組の報酬イベントのセルフスイッチBだけ " + JSON.stringify(scripts));
+        const expected = [true, false].map(on => `$gameSelfSwitches.setValue([${MAP}, ${reward}, "${letter}"], ${on});`);
+        if (JSON.stringify(scripts) !== JSON.stringify(expected)) problems.push(`書き換えは自分の組の報酬イベントのセルフスイッチ${letter}だけ ` + JSON.stringify(scripts));
         return problems;
     }
     const rewardList = MAP_FILE.events[reward].pages[0].list;
 
-    function world({ ring = true, standIn: gate = true, playtest = false, edit = null } = {}) {
+    // standIn = M1 の仮の代わり。story(区切りの仮の代わり)と prereq(技の保存レベルを Lv2 にする)は、Lv3 の組だけで使う
+    function world({ ring = true, standIn: gate = true, story = true, prereq = true, playtest = false, edit = null } = {}) {
         const w = buildWorld({ playtest });                             // 試験環境の既定はテストプレイなので、毎回指定する(ロードで作り直される Game_Temp にも反映)
         assert.deepEqual(w.failures, [], "全プラグインが読み込める");
         const spot = MAP_FILE.events[reward];
@@ -126,13 +152,15 @@ module.exports = function rewardSuite({ reward, standIn, skills }) {
         if (ring) assert.equal(ctx.ProjectRCardDeck.assignRingToPlayer("hermes").ok, true);
         assert.equal(ctx.$gameTemp.isPlaytest(), playtest);
         if (gate) ctx.$gameSelfSwitches.setValue([MAP, reward, "B"], true);
+        if (prerequisite && story) ctx.$gameSelfSwitches.setValue([MAP, reward, "C"], true);
+        if (prerequisite && prereq) for (const id of IDS) setLevel(w, id, prerequisite);
         w.frames(3);
         w.calls = []; w.fake = null;
         const original = ctx.PluginManager.callCommand;
         ctx.PluginManager.callCommand = function(interpreter, plugin, name, args) {
-            const before = ctx.$gameVariables.value(VAR);
+            const before = ctx.$gameVariables.value(VAR), levelBefore = plugin === "ProjectR_RingRewards" ? level(w, args.skillId) : null;
             const result = w.fake && w.fake(name, args) ? undefined : original.apply(this, arguments);
-            if (plugin === "ProjectR_RingRewards") w.calls.push({ name, skillId: args.skillId, before, after: ctx.$gameVariables.value(VAR) });
+            if (plugin === "ProjectR_RingRewards") w.calls.push({ name, skillId: args.skillId, before, after: ctx.$gameVariables.value(VAR), levelBefore });
             return result;
         };
         return w;
@@ -165,9 +193,9 @@ module.exports = function rewardSuite({ reward, standIn, skills }) {
     const pageOf = (w, event = reward) => w.ctx.$gameMap.event(event)._pageIndex;
 
     // 切り替えイベントの台本を別のマップ(4番)で実行して、書き込まれたセルフスイッチの一覧を返す(エディターで写して使った場合)
-    function runStandInElsewhere() {
+    function runStandInElsewhere(helper = standIn) {
         const copy = buildWorld({ playtest: true }); copy.enterMap(4, 12, 25); copy.frames(3);
-        copy.ctx.$gameMap._interpreter.setup(copy.run(`(${JSON.stringify(MAP_FILE.events[standIn].pages[0].list)})`), 1);
+        copy.ctx.$gameMap._interpreter.setup(copy.run(`(${JSON.stringify(MAP_FILE.events[helper].pages[0].list)})`), 1);
         for (let i = 0; i < 200 && (copy.ctx.$gameMap._interpreter.isRunning() || copy.ctx.$gameMessage.isBusy()); i++) {
             if (copy.ctx.$gameMessage.isBusy()) { if (copy.ctx.$gameMessage.isChoice()) copy.ctx.$gameMessage.onChoice(0); copy.ctx.$gameMessage.clear(); }
             copy.frames(1);
@@ -179,12 +207,12 @@ module.exports = function rewardSuite({ reward, standIn, skills }) {
     // 途中の失敗: k 番目の技の直前に出る台詞(1番目は場面、2番目以降は前の技の成功)の間に原因を起こす → 止まる → セーブ・ロード → やり直し
     function partialFailure(kind, k, { scene, final }) {
         const w = world(); let fired = false;
-        const cue = k === 0 ? scene : raisedText(skills[k - 1][1]);
+        const cue = k === 0 ? scene : raised(skills[k - 1][1]);
         const cause = { ally: () => giveToAlly(w), battle: () => { w.ctx.$gameParty._inBattle = true; } }[kind];
         const code = { ally: -6, battle: -4 }[kind];
         const messages = talk(w, { hook: text => { if (!fired && text.includes(cue)) { fired = true; cause(); } } });
         const label = `${kind} ${k + 1}番目`;
-        const doneBefore = IDS.map((_, i) => (i < k ? 2 : 1));
+        const doneBefore = IDS.map((_, i) => (i < k ? target : target - 1));
         assert.deepEqual(calls(w), IDS.slice(0, k + 1).map((id, i) => `${id.replace("hermes_", "")}=${i < k ? 1 : code}`), label + ": 失敗で止まり、後の技は呼ばない");
         assert.deepEqual([levels(w), selfSwitch(w, "A"), pageOf(w)], [doneBefore, false, 0], label + ": 済んだ分は残り、完了にしない");
         assert.ok(messages.includes(kind === "ally" ? "指輪を主人公へ戻してから、もう一度。" : "戦闘の後で、もう一度。"), label);
@@ -197,11 +225,13 @@ module.exports = function rewardSuite({ reward, standIn, skills }) {
         const from = w.calls.length;
         const retry = talk(w);
         assert.deepEqual(calls(w).slice(from), IDS.slice(k).map(id => `${id.replace("hermes_", "")}=1`), label + ": やり直しは残りの技だけ");
-        assert.deepEqual(retry, [scene, ...skills.slice(k).map(s => raisedText(s[1])), final], label);
-        assert.deepEqual([levels(w), selfSwitch(w, "A")], [[...IDS].map(() => 2), true], label);
+        assert.deepEqual(retry, [scene, ...skills.slice(k).map(s => raised(s[1])), final], label);
+        assert.deepEqual([levels(w), selfSwitch(w, "A")], [IDS.map(() => target), true], label);
+        assert.ok(w.calls.every(c => c.levelBefore === target - 1), label + ": 呼ぶのは、1つ下のレベルの技だけ");
     }
 
-    return { reward, standIn, skills, IDS, rewardList, checkReward, checkStandIn, world, talk, levels, selfSwitch, pageOf, runStandInElsewhere, partialFailure };
+    return { reward, standIn, skills, IDS, target, rewardList, checkReward, checkStandIn, world, talk, levels, selfSwitch, pageOf, runStandInElsewhere, partialFailure,
+        raisedText: raised, raisedEntries: (ids, before) => raisedEntriesFor(target, ids, before) };
 };
 
 Object.assign(module.exports, { project, read, json, MAP, VAR, TARGET, MAP_FILE, clone, hasLevel, branchOf, skillIds, level, setLevel, calls, giveToAlly, giveBack, snapshot, diff, raisedEntries, save, load, raisedText, buildWorld });

@@ -21,14 +21,14 @@ let passed = 0;
 function test(name, fn) { fn(); console.log(`ok ${++passed} - ${name}`); }
 
 // ---------------------------------------------------------------- テスト ----------------------------------------------------------------
-test("データ: MapInfos の 12番 DEV_Hermes1Reward と Map012 が対応する(イベントは4つで、Hermes-1 は1番と2番)。戦闘・遭遇の設定はない", () => {
+test("データ: MapInfos の 12番 DEV_Hermes1Reward と Map012 が対応する(Hermes-1 は1番と2番)。戦闘・遭遇の設定はない", () => {
     const infos = json("data/MapInfos.json");
     assert.deepEqual([infos[MAP].id, infos[MAP].name], [MAP, "DEV_Hermes1Reward"]);
     infos.forEach((info, i) => { if (info) assert.equal(info.id, i, "MapInfos は番号の位置に置く"); });
     const orders = infos.filter(Boolean).map(i => i.order);
     assert.equal(new Set(orders).size, orders.length, "並び順は重ならない");
     assert.equal(MAP_FILE.data.length, MAP_FILE.width * MAP_FILE.height * 6);
-    assert.deepEqual(MAP_FILE.events.map(e => e && e.id), [null, REWARD, STAND_IN, 3, 4]);
+    assert.deepEqual(MAP_FILE.events.slice(0, 3).map(e => e && e.id), [null, REWARD, STAND_IN]);          // 3番より後は、ほかの組のテストで確かめる
     assert.deepEqual(MAP_FILE.encounterList, []);
     assert.ok(MAP_FILE.note.includes("開発用マップ") && MAP_FILE.note.includes("公開(配布用の出力)の前に") && MAP_FILE.note.includes("除外または削除"), "開発専用の注意書き");
     assert.ok(!/[<>]/.test(MAP_FILE.note), "プラグインが読むメモのタグ(戦闘マップなど)は付けない");

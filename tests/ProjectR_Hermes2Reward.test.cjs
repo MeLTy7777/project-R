@@ -35,10 +35,10 @@ test("資料とゲーム内の定義: 2技の ID・指輪・最大Lv・Lv2 の�
 });
 
 test("データ: 3番(報酬)と4番(切り替え)は別のイベントで、出現条件は自分のセルフスイッチだけ。立つ位置は歩ける床。Hermes-1 の2つとは重ならない", () => {
-    assert.deepEqual(MAP_FILE.events.map(e => e && e.id), [null, 1, 2, REWARD, STAND_IN]);
+    assert.deepEqual(MAP_FILE.events.slice(0, 5).map(e => e && e.id), [null, 1, 2, REWARD, STAND_IN]);    // 5番より後は、Lv3 の組のテストで確かめる
     assert.deepEqual([MAP_FILE.events[REWARD].name, MAP_FILE.events[STAND_IN].name], ["Hermes2_Reward", "DEV_M1_StandIn_Hermes2"]);
     const names = MAP_FILE.events.filter(Boolean).map(e => e.name), spots = MAP_FILE.events.filter(Boolean).map(e => `${e.x},${e.y}`);
-    assert.deepEqual([new Set(names).size, new Set(spots).size], [4, 4]);
+    assert.deepEqual([new Set(names).size, new Set(spots).size], [names.length, spots.length]);
     assert.deepEqual(MAP_FILE.events[REWARD].pages.map(p => [p.conditions.selfSwitchValid && p.conditions.selfSwitchCh, p.conditions.switch1Valid || p.conditions.switch2Valid || p.conditions.variableValid, p.trigger]),
         [["B", false, 0], ["A", false, 0]]);
     assert.deepEqual(MAP_FILE.events[REWARD].pages[1].list.map(c => c.code), [101, 401, 0], "完了後のページは台詞だけ");
