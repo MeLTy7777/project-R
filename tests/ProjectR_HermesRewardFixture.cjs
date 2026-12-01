@@ -4,6 +4,7 @@
 //   使い方: require("./ProjectR_HermesRewardFixture.cjs")({ reward: 報酬イベント番号, standIn: M1の切り替えイベント番号, skills: [[技ID, 名前], ...](処理する順) })
 //   Lv3 の組は target: 3 を足す。台本に「区切りの仮の条件(セルフスイッチC)」と「同じ技の Lv2 を取得済み」の確認があることも調べる。
 //   ほかの指輪の組は ringId と mapId を足す(指定がなければ Hermes と Map012)。例: Apollo-1 は ringId: "apollo", mapId: 13。
+//   通信ランクの下限がある組は rankGate: { variableId, min } を足す(world() が既定でそのランクにする。rank で変える。出現条件の中身は、組のテストで確かめる)。
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -62,7 +63,7 @@ function load(w, text) {
 const raisedTextFor = (target, label) => `${label}が Lv${target} になった。`;
 const raisedText = label => raisedTextFor(TARGET, label);
 
-module.exports = function rewardSuite({ reward, standIn, skills, target = TARGET, ringId = "hermes", mapId = MAP }) {
+module.exports = function rewardSuite({ reward, standIn, skills, target = TARGET, ringId = "hermes", mapId = MAP, rankGate = null }) {
     const suiteMap = mapId === MAP ? MAP_FILE : json(`data/Map${String(mapId).padStart(3, "0")}.json`);
     const IDS = skills.map(s => s[0]);
     const prerequisite = target === 3 ? 2 : null;                     // Lv3 は、同じ技の Lv2 を取得済みであること
@@ -142,7 +143,7 @@ module.exports = function rewardSuite({ reward, standIn, skills, target = TARGET
     const rewardList = suiteMap.events[reward].pages[0].list;
 
     // standIn = M1 の仮の代わり。story(区切りの仮の代わり)と prereq(技の保存レベルを Lv2 にする)は、Lv3 の組だけで使う
-    function world({ ring = true, standIn: gate = true, story = true, prereq = true, playtest = false, edit = null } = {}) {
+    function world({ ring = true, standIn: gate = true, story = true, prereq = true, playtest = false, edit = null, rank = rankGate && rankGate.min } = {}) {
         const w = buildWorld({ playtest });                             // 試験環境の既定はテストプレイなので、毎回指定する(ロードで作り直される Game_Temp にも反映)
         assert.deepEqual(w.failures, [], "全プラグインが読み込める");
         const spot = suiteMap.events[reward];
@@ -156,6 +157,7 @@ module.exports = function rewardSuite({ reward, standIn, skills, target = TARGET
         if (ring) assert.equal(ctx.ProjectRCardDeck.assignRingToPlayer(ringId).ok, true);
         assert.equal(ctx.$gameTemp.isPlaytest(), playtest);
         if (gate) ctx.$gameSelfSwitches.setValue([mapId, reward, "B"], true);
+        if (rankGate && rank !== null) ctx.$gameVariables.setValue(rankGate.variableId, rank);
         if (prerequisite && story) ctx.$gameSelfSwitches.setValue([mapId, reward, "C"], true);
         if (prerequisite && prereq) for (const id of IDS) setLevel(w, id, prerequisite);
         w.frames(3);

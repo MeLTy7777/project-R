@@ -50,7 +50,7 @@ test("資料とゲーム内の定義: 3技の ID・名前・指輪・最大Lv �
     }
 });
 
-test("データ: MapInfos の 13番 DEV_Apollo1Reward と Map013 が対応する。イベントは報酬と仮の切り替えの2つ。戦闘・遭遇の設定はなく、指輪を渡す命令もない", () => {
+test("データ: MapInfos の 13番 DEV_Apollo1Reward と Map013 が対応する。Apollo-1 は1番(報酬)と2番(仮の切り替え)。戦闘・遭遇の設定はなく、指輪を渡す命令もない", () => {
     const infos = json("data/MapInfos.json");
     assert.deepEqual([infos[MAP].id, infos[MAP].name], [MAP, "DEV_Apollo1Reward"]);
     infos.forEach((info, i) => { if (info) assert.equal(info.id, i, "MapInfos は番号の位置に置く"); });
@@ -58,8 +58,8 @@ test("データ: MapInfos の 13番 DEV_Apollo1Reward と Map013 が対応する
     assert.equal(new Set(orders).size, orders.length, "並び順は重ならない");
     assert.equal(MAP_FILE.displayName, "DEV_Apollo1Reward");
     assert.equal(MAP_FILE.data.length, MAP_FILE.width * MAP_FILE.height * 6);
-    assert.deepEqual(MAP_FILE.events.map(e => e && e.id), [null, REWARD, STAND_IN]);
-    assert.deepEqual(MAP_FILE.events.slice(1).map(e => e.name), ["Apollo1_Reward", "DEV_Gate_StandIn_Apollo1"]);
+    assert.deepEqual(MAP_FILE.events.slice(0, 3).map(e => e && e.id), [null, REWARD, STAND_IN]);    // 3番より後は、Apollo-2 のテストで確かめる
+    assert.deepEqual(MAP_FILE.events.slice(1, 3).map(e => e.name), ["Apollo1_Reward", "DEV_Gate_StandIn_Apollo1"]);
     assert.deepEqual(MAP_FILE.encounterList, []);
     for (const word of ["開発用マップ", "本編からは移動できません", "公開(配布用の出力)の前に", "除外または削除", "仮の代わり", "決めたものではありません", "指輪を渡す処理がありません"]) assert.ok(MAP_FILE.note.includes(word), "メモ欄: " + word);
     assert.ok(!/[<>]/.test(MAP_FILE.note), "プラグインが読むメモのタグは付けない");
