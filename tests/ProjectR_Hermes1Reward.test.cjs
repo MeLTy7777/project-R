@@ -52,7 +52,9 @@ test("開発用: 通常のプレイでこのマップへ行く経路がない(�
     for (const [where, list] of lists) for (const c of list) {
         assert.ok(!(c.code === 202 && c.parameters[1] === 0 && c.parameters[2] === MAP), where + " 乗り物の位置");
         const script = [355, 655].includes(c.code) ? c.parameters[0] : c.code === 111 && c.parameters[0] === 12 ? c.parameters[1] : c.code === 122 && c.parameters[3] === 4 ? c.parameters[4] : "";
-        assert.ok(!/reserveTransfer|gameSelfSwitches/.test(String(script)), where + " のスクリプトが移動・セルフスイッチを操作している");
+        // 例外は1つだけ: 開発用マップ13(Apollo-1)の仮の切り替えが、自分のマップの1番イベントのBを書く2行。内容は ProjectR_Apollo1Reward のテストで確かめる
+        const apolloGate = where === "Map013.json" && /^\$gameSelfSwitches\.setValue\(\[13, 1, "B"\], (true|false)\);$/.test(String(script));
+        assert.ok(apolloGate || !/reserveTransfer|gameSelfSwitches/.test(String(script)), where + " のスクリプトが移動・セルフスイッチを操作している");
         if (c.code === 357) {
             const args = c.parameters[3] || {};
             assert.ok(!Object.entries(args).some(([k, v]) => /map/i.test(k) && String(v) === String(MAP)), where + " のコマンドがマップ12を指定している");
