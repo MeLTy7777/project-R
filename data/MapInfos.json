@@ -13,5 +13,6 @@ null,
 {"id":11,"expanded":false,"name":"DEV_FieldBoss","order":11,"parentId":0,"scrollX":0,"scrollY":0},
 {"id":12,"expanded":false,"name":"DEV_Hermes1Reward","order":12,"parentId":0,"scrollX":0,"scrollY":0},
 {"id":13,"expanded":false,"name":"DEV_Apollo1Reward","order":13,"parentId":0,"scrollX":0,"scrollY":0},
-{"id":14,"expanded":false,"name":"DEV_JanusReward","order":14,"parentId":0,"scrollX":0,"scrollY":0}
+{"id":14,"expanded":false,"name":"DEV_JanusReward","order":14,"parentId":0,"scrollX":0,"scrollY":0},
+{"id":15,"expanded":false,"name":"DEV_ThemisReward","order":15,"parentId":0,"scrollX":0,"scrollY":0}
 ]
