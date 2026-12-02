@@ -35,7 +35,7 @@ const stops = commands => !!commands && commands.some(c => c.code === 115);
 const skillIds = w => Array.from(w.ctx.ProjectRRingRewards.validSkillIds());
 const level = (w, id) => (w.ctx.ProjectRCardDeck.getPersistentData().cardOwnership[id] || {}).level || 1;
 const setLevel = (w, id, n) => assert.equal(w.ctx.ProjectRCardDeck.setCardLevel(id, n).ok, true, id);
-const shortId = id => id.replace(/^(hermes|apollo)_/, "");
+const shortId = id => id.replace(/^(hermes|apollo|janus|themis|athena)_/, "");
 const calls = w => w.calls.map(c => `${shortId(c.skillId)}=${c.after}`);
 const giveToAlly = (w, ringId = "hermes") => { w.ctx.$gameSystem._projectRCardDeckData.ringOwnershipState[ringId] = "actor:2"; };   // 製品の指輪は仲間へ渡せないので、保存データを直接書き換える
 const giveBack = (w, ringId = "hermes") => assert.equal(w.ctx.ProjectRCardDeck.assignRingToPlayer(ringId).ok, true);

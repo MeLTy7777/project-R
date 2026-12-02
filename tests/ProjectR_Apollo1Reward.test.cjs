@@ -90,7 +90,9 @@ test("開発用: 通常のプレイでこのマップへ行く経路がない(�
         assert.ok(!(c.code === 202 && c.parameters[1] === 0 && c.parameters[2] === MAP), where + " 乗り物の位置");
         const script = String([355, 655].includes(c.code) ? c.parameters[0] : c.code === 111 && c.parameters[0] === 12 ? c.parameters[1] : c.code === 122 && c.parameters[3] === 4 ? c.parameters[4] : "");
         const hermesGate = where === "Map012.json" && /^\$gameSelfSwitches\.setValue\(\[12, \d+, "[BC]"\], (true|false)\);$/.test(script);       // 12番の仮の切り替えは、自分のマップだけを書く
-        assert.ok(hermesGate || !/reserveTransfer|gameSelfSwitches/.test(script), where + " のスクリプトが移動・セルフスイッチを操作している");
+        const devMap = /^Map0(1[4-6])\.json$/.exec(where);                                                  // 開発用マップ14〜16(Janus・Themis・Athena)。それぞれ自分のマップの奇数番の報酬イベントのBだけを書く
+        const ringGate = !!devMap && new RegExp("^\\$gameSelfSwitches\\.setValue\\(\\[" + devMap[1] + ", [1357], \"B\"\\], (true|false)\\);$").test(script);
+        assert.ok(hermesGate || ringGate || !/reserveTransfer|gameSelfSwitches/.test(script), where + " のスクリプトが移動・セルフスイッチを操作している");
         if (c.code === 357) {
             const args = c.parameters[3] || {};
             assert.ok(!Object.entries(args).some(([k, v]) => /map/i.test(k) && String(v) === String(MAP)), where + " のコマンドがマップ13を指定している");

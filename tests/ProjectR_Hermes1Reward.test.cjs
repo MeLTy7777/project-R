@@ -53,7 +53,8 @@ test("開発用: 通常のプレイでこのマップへ行く経路がない(�
         assert.ok(!(c.code === 202 && c.parameters[1] === 0 && c.parameters[2] === MAP), where + " 乗り物の位置");
         const script = [355, 655].includes(c.code) ? c.parameters[0] : c.code === 111 && c.parameters[0] === 12 ? c.parameters[1] : c.code === 122 && c.parameters[3] === 4 ? c.parameters[4] : "";
         // 例外: 開発用マップ13(Apollo-1〜Apollo-4)の仮の切り替えが、自分のマップの1番・3番・5番・7番イベントのBを書く行だけ。内容は ProjectR_Apollo1Reward・ProjectR_Apollo2Reward・ProjectR_Apollo3Reward・ProjectR_Apollo4Reward のテストで確かめる
-        const apolloGate = where === "Map013.json" && /^\$gameSelfSwitches\.setValue\(\[13, [1357], "B"\], (true|false)\);$/.test(String(script));
+        const devMap = /^Map0(1[3-6])\.json$/.exec(where);                                                  // 開発用マップ13〜16(Apollo・Janus・Themis・Athena)。それぞれ自分のマップの奇数番の報酬イベントのBだけを書く
+        const apolloGate = !!devMap && new RegExp("^\\$gameSelfSwitches\\.setValue\\(\\[" + devMap[1] + ", [1357], \"B\"\\], (true|false)\\);$").test(String(script));
         assert.ok(apolloGate || !/reserveTransfer|gameSelfSwitches/.test(String(script)), where + " のスクリプトが移動・セルフスイッチを操作している");
         if (c.code === 357) {
             const args = c.parameters[3] || {};
