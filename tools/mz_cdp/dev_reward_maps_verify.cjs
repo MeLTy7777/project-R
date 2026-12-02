@@ -59,12 +59,25 @@ const OUTDIR = process.env.MZ_OUT || "mz_out";
   const evPos = id => json(`(function(){ var e = $gameMap.event(${id}); return { x: e.x, y: e.y }; })()`);
   const stand = async id => { const p = await evPos(id); await ev(`$gamePlayer.locate(${p.x}, ${p.y + 1}); $gamePlayer._realX = ${p.x}; $gamePlayer._realY = ${p.y + 1}; $gamePlayer.setDirection(8); $gamePlayer.center(${p.x}, ${p.y + 1}); 'ok'`); await sleep(250); };
   // 台詞・選択肢を、実機の F キーで進める。イベントが終わるまで(止まって 3 回続けて何も無くなるまで)。台詞のテキストを集めて返す
+  // 台詞が最後まで表示された(文字送りが終わって ▼ が出た・選択肢が出た)ときの、台詞ウィンドウの状態。F を押す前に読む(F は早送り・次へなので、押すと途中の状態を見逃す)。
+    //   converted = MZ の本物の変換(\V[n] などの置き換え)後の文。w/h = その文の描画の大きさ(textSizeEx)、iw/ih = ウィンドウの内側の大きさ。クリップ(はみ出し)の判定に使う。
+  const MSG_INSPECT = `(function(){ var mw = SceneManager._scene._messageWindow, cw = SceneManager._scene._choiceListWindow, raw = $gameMessage.allText(), conv = mw.convertEscapeCharacters(raw), sz = mw.textSizeEx(raw);
+    return { complete: !!((mw.pause === true && !mw._textState) || (!mw._textState && cw && cw.active)), converted: conv, w: sz.width, h: sz.height, iw: mw.innerWidth, ih: mw.innerHeight, rows: conv.split('\\n').length, maxRows: Math.floor(mw.innerHeight / mw.lineHeight()),
+      winOk: mw.x >= 0 && mw.y >= 0 && mw.x + mw.width <= Graphics.width && mw.y + mw.height <= Graphics.height && mw.openness === 255, win: [mw.x, mw.y, mw.width, mw.height, mw.openness], v109: $gameVariables.value(109) }; })()`;
+  const waitMessage = async () => { const t0 = Date.now(); let info = null; while (Date.now() - t0 < 8000) { info = await json(MSG_INSPECT); if (info.complete) break; await sleep(40); } info = info || {}; info.waitedMs = Date.now() - t0; return info; };
+  require("fs").mkdirSync(`${process.env.MZ_OUT || "mz_out"}/dialog`, { recursive: true });
+  let dialogN = 0;
   const drive = async (tag, maxMs = 90000, { shotAt = null } = {}) => {
     const got = []; let last = "", idle = 0, shots = 0; const t0 = Date.now();
     while (Date.now() - t0 < maxMs && idle < 4) {
       const st = await json("({ busy: $gameMessage.isBusy(), run: $gameMap.isEventRunning(), start: $gameMap.isAnyEventStarting(), text: $gameMessage.allText(), choice: $gameMessage.isChoice() })");
       if (st.busy) {
-        if (st.text && st.text !== last) { got.push(st.text); messages.push({ tag, text: st.text, choice: st.choice }); last = st.text; if (shotAt && shotAt.test(st.text) && shots++ < 1) { await sleep(500); await shot(`${tag}_msg`); } }
+        if (st.text && st.text !== last) {
+          const info = await waitMessage();                                              // 最後まで表示されるのを待つ(F を押さずに)
+          got.push(st.text); messages.push({ tag, text: st.text, choice: st.choice, ...info }); last = st.text;
+          await s.shot(`dialog/${RING}_${String(++dialogN).padStart(3, "0")}_${tag}`);   // 全台詞の、完了した状態のスクリーンショット
+          if (shotAt && shotAt.test(st.text) && shots++ < 1) await shot(`${tag}_msg`);
+        }
         idle = 0; await c.tap("F", 70); await sleep(120);
       } else if (st.run || st.start) { idle = 0; last = ""; await sleep(80); }
       else { idle++; await sleep(120); }
@@ -312,7 +325,50 @@ const OUTDIR = process.env.MZ_OUT || "mz_out";
       rec("D7e 絶の Cooldown: カードの定義(cooldownSeconds)とスロットの定義(MobilityCooldown)は別の値で、実機で観測した残りはスロットの値の側(カードの値より大きく、スロットの値以下で、その値から経過時間を引いた範囲)",
         !!z && z.cardCd > 0 && defCd > z.cardCd && z.cd > z.cardCd && z.cd <= defCd && z.cd >= defCd - 1.5, JSON.stringify({ cardCd: z && z.cardCd, slotCd: defCd, observed: z && z.cd }));
     }
+    // D7i: 左下の「RMB 射撃 7/7」の位置に赤い絵が重なって見える(目視の監査で気づいた)。その正体: HUD の部品ではなく、マップ上のイベント(Map001 の 7 番イベントの宝箱の絵 !SF_Chest)が、HUD の下に隠れて見えている。
+    //   HUD は常にマップより前に描かれる(意図した重なり)。HUD 側でこの位置に描くのは、案内行の文字(射撃・弾数。弾数は緑)だけ。
+    const AMMO_SCAN = hide => `(function(){ var L = ${HUDL}, R = { l: 515, t: 845, r: 610, b: 897 }, hud = [], map = [];
+      function nm(o){ return (o.constructor && o.constructor.name) || '?'; }
+      function inR(o){ var b; try { b = o.getBounds(); } catch (e) { return false; } return o.worldVisible !== false && b.width > 0 && b.height > 0 && b.width < 300 && b.height < 120 && b.x < R.r && b.x + b.width > R.l && b.y < R.b && b.y + b.height > R.t; }
+      (function walk(o){ if (inR(o) && o.children.length === 0) hud.push({ cls: nm(o), parent: nm(o.parent), sig: o._signature ? String(o._signature) : null }); o.children.forEach(walk); })(L);
+      (function walk(o){ if (nm(o) === 'Sprite_Character' && inR(o)) { map.push({ id: o._character && o._character.eventId ? o._character.eventId() : null, name: o._character && o._character.event ? o._character.event().name : null, img: o.bitmap && o.bitmap._url }); if (${hide} && o._character && o._character.setTransparent) { window.__hid = (window.__hid || []).concat([o._character.eventId()]); o._character.setTransparent(true); } } o.children.forEach(walk); })(SceneManager._scene._spriteset);
+      return JSON.stringify({ hud: hud, map: map }); })()`;
+    const ammo = JSON.parse(await ev(AMMO_SCAN(false)));
+    await shot("09_ammo_region");
+    const hudText = ammo.hud.map(x => { try { const [t, o] = JSON.parse(x.sig); return { t, color: o && o.color, cls: x.cls, parent: x.parent }; } catch (e) { return { t: null, color: null, cls: x.cls, parent: x.parent }; } });
+    const ammoTxt = hudText.find(x => /^\d+\/\d+$/.test(x.t || ""));
+    rec("D7i 左下の「7/7」の位置の重なり: HUD 側が描くのは案内行の文字(Sprite_ProjectRText)だけで、弾数(n/m)は緑(#53c58a)の 1 つ。赤い絵は HUD の部品ではなく、マップのイベントの絵(Sprite_Character)が HUD の下に見えている(意図した重なり順)",
+      hudText.length >= 1 && hudText.every(x => x.cls === "Sprite_ProjectRText" && x.parent === "Sprite_ProjectRFieldGuideHUD") && !!ammoTxt && /53c58a/i.test(String(ammoTxt.color)) && ammo.map.length >= 1 && ammo.map.every(x => x.id !== null && /\.png/.test(x.img || "")),
+      JSON.stringify({ hudText, map: ammo.map }));
+    // マップのイベントを一時的に透明にすると、赤い絵は消える(HUD の文字は残る)。見た目の証跡のスクリーンショットも残す。終わったら元に戻す。
+    await ev(AMMO_SCAN(true)); await sleep(400); await shot("10_ammo_region_map_sprite_hidden");
+    const ammo2 = JSON.parse(await ev(AMMO_SCAN(false)));
+    await ev(`(function(){ (window.__hid || []).forEach(function(id){ $gameMap.event(id).setTransparent(false); }); window.__hid = []; return 'ok'; })()`);
+    rec("D7i2 重なっているマップのイベントを透明にすると、その位置に残る描画は HUD の文字(射撃・弾数)だけになる(赤い絵はマップ側のもの。確認後に元へ戻す)",
+      ammo2.map.length === 0 && ammo2.hud.length === ammo.hud.length, JSON.stringify({ afterHide: ammo2 }));
     await ev(`${FC}.end(); 'ok'`);
+  });
+
+  // ================= D10: 台詞の最終表示・\V[n] の置き換え(実機の本物のメッセージウィンドウ) =================
+  await check("D10", async () => {
+    const bad = messages.filter(m => !(m.complete === true && m.winOk === true && m.w <= m.iw && m.h <= m.ih && m.rows <= m.maxRows && !/\\[VvNnPpIiCc]\[|undefined|NaN|\[object/.test(m.converted || "")));
+    rec(`D10a この実行で出たすべての台詞(${messages.length} 件)が、最後まで表示され(▼・選択肢が出る)、文字の大きさ・行数が台詞ウィンドウの内側に収まり(クリップなし)、ウィンドウが画面内で、変換されない制御文字・undefined・NaN が残っていない`,
+      messages.length >= 30 && bad.length === 0, bad.length ? JSON.stringify(bad.slice(0, 3)) : `最大の幅 ${Math.max(...messages.map(m => m.w))} / ${messages[0].iw}、最大の高さ ${Math.max(...messages.map(m => m.h))} / ${messages[0].ih}`);
+    const vm = messages.filter(m => /\\V\[109\]/.test(m.text));
+    rec("D10b 実際のイベントの失敗の台詞(戦闘中 -4)の \\V[109] が、MZ の本物の変換で、その時の変数の値に置き換わって表示される(元の文の \\V[109] だけが数値に変わる)",
+      vm.length >= 1 && vm.every(m => m.converted === m.text.replace(/\\V\[109\]/g, String(m.v109)) && m.v109 === -4), JSON.stringify(vm.map(m => [m.text, m.converted, m.v109])));
+    // 失敗の台詞の経路: 実イベントの命令(実際の 101・401)を、本物のインタプリタ(マップの _interpreter)で、結果コードを変えて実行する
+    await goMap(MAP, 6, 6); await calm();
+    const failCmds = JSON.parse(await ev(`(function(){ var out = []; $gameMap.events().forEach(function(e){ e.event().pages.forEach(function(p){ var l = p.list; for (var i = 0; i < l.length; i++) { if (l[i].code === 401 && /\\\\V\\[109\\]/.test(l[i].parameters[0])) { var j = i; while (j > 0 && l[j].code !== 101) j--; out.push({ ev: e.eventId(), cmds: l.slice(j, i + 1).filter(function(c){ return c.code === 101 || c.code === 401; }) }); } } }); }); return JSON.stringify(out); })()`));
+    const CODES = [-4, -6, -9, 0, 2], picks = failCmds.length >= 2 ? [failCmds[0], failCmds[failCmds.length - 1]] : failCmds;
+    for (const code of CODES) for (const fc of picks) {
+      await ev(`$gameVariables.setValue(109, ${code}); $gameMap._interpreter.setup(${JSON.stringify(fc.cmds.concat([{ code: 0, indent: 0, parameters: [] }]))}, ${fc.ev}); 'ok'`);
+      await drive(`failpath${code}`, 20000);
+    }
+    const fp = messages.filter(m => /^failpath/.test(m.tag));
+    const okFp = CODES.every(code => picks.every(() => true) && fp.filter(m => m.tag === `failpath${code}`).length === picks.length && fp.filter(m => m.tag === `failpath${code}`).every(m => m.complete === true && m.w <= m.iw && m.h <= m.ih && m.converted.includes(`コード ${code}`) && !/\\V/.test(m.converted)));
+    rec(`D10c 失敗の台詞の全経路: 実イベントの失敗の台詞(${failCmds.length} 件のうち 2 件)を、結果コード ${CODES.join(" / ")} で実行 → どれも最後まで表示され、収まり、\\V[109] が「コード <値>」に置き換わる。実行後に台詞・イベントが残らない`,
+      failCmds.length >= 2 && okFp && !(await ev("$gameMessage.isBusy() || $gameMap.isEventRunning()")), JSON.stringify({ found: failCmds.length, shown: fp.map(m => [m.tag, m.converted, m.complete]) }));
   });
 
   const errs = s.errors();
