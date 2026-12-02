@@ -274,6 +274,18 @@ const OUTDIR = process.env.MZ_OUT || "mz_out";
     for (const id of ALL) for (const sl of order) { if (Object.values(slots).includes(id) || slots[sl]) continue; if (await ev(`${RL}.setSkill('${sl}', '${id}').ok`)) { slots[sl] = id; break; } }
     rec("D7c 指輪を装備して、5 技を 5 つのスロット(LMB・Shift・E・X・C)に入れられる(実機の RingLoadout)", Object.keys(slots).length === 5 && (await json(`${RL}.getSlots()`)) && ALL.every(id => Object.values(slots).includes(id)), JSON.stringify(slots));
     await ev(`${FC}.begin(); $gameParty.leader().setHp($gameParty.leader().mhp); 'ok'`); await sleep(400);
+    // HUD の見た目(スクリーンショットの目視の監査で見つけた 2 件の再発防止): ① 5 つのスロットのアイコンが、実際に描かれる(IconSet の空きマスでない) ② 案内行(RMB / R)がスロットの列に揃う
+    const HUDL = "SceneManager._scene._projectRBattleHudLayer";
+    const icons = JSON.parse(await ev(`(function(){ var L = ${HUDL}, bm = ImageManager.loadSystem('IconSet'), out = []; var slots = L._skillHUD._slots.slice(0, 5); slots.forEach(function(s){ var i = s._icon ? s._icon._iconIndex : -1, px = -1; try { if (i >= 0 && bm.isReady()) { var d = bm.context.getImageData((i % 16) * 32, Math.floor(i / 16) * 32, 32, 32).data, n = 0; for (var k = 3; k < d.length; k += 4) if (d[k] > 16) n++; px = n; } } catch (e) { px = -2; } out.push([i, px, s.visible]); }); return JSON.stringify(out); })()`));
+    rec("D7f 5 スロットのアイコン: すべて番号があり(0 でない)、IconSet の実際の絵が描かれる(空きマスでない。画素を読む)", icons.length === 5 && icons.every(x => x[0] > 0 && x[1] > 0 && x[2] === true), JSON.stringify(icons));
+    const guide = () => json(`(function(){ var L = ${HUDL}; return { field: L._skillHUD._field, gx: L._fieldGuideHUD.x, gy: L._fieldGuideHUD.y, s0: L._skillHUD._slots[0].x, vis: L._fieldGuideHUD.visible }; })()`);
+    const aligned = g => g.field === true && g.vis === true && Math.abs(g.gx - (g.s0 + 6)) < 0.5;
+    const g1 = await guide();
+    rec("D7g 戦闘に入った直後、案内行(RMB 射撃 / R リロード)の x が、スキル枠の列の左端 + 6 に揃っている(右へずれていない)", aligned(g1), JSON.stringify(g1));
+    // 実際には起きる遅れの再現: スキル枠がフィールド表示になるのは 4 フレームに 1 回。案内行がそれより先に置かれても、フィールド表示に切り替わったら置き直されること
+    await ev(`(function(){ var L = ${HUDL}; L._skillHUD._field = false; L._fieldGuideHUD._signature = ''; return 'ok'; })()`); await sleep(400);
+    const g2 = await guide();
+    rec("D7h 案内行が先に通常表示の幅で置かれてしまった場合(遅れの再現)でも、スキル枠がフィールド表示になった後は、案内行が列に揃い直る", aligned(g2), JSON.stringify(g2));
     await ev(`(function(){ var e = $gameMap.event(2); ${FC}.detachEnemy && ${FC}.detachEnemy(2); PluginManager.callCommand(Object.assign(new Game_Interpreter(), { _eventId: 0 }), 'Hendrix_Action_Engine', 'UpdateEventHp', { eventId: '2', value: '+9000', exceedMaxHealth: 'true' }); var x = $gamePlayer._realX + 2.2, y = $gamePlayer._realY; e.locate(x, y); e._realX = x; e._realY = y; return 'ok'; })()`); await sleep(250);
     const KEYFOR = { lmb: () => c.click(undefined, 60), shift: () => c.tap("Shift", 80), e: () => c.tap("E", 70), x: () => c.tap("X", 70), c: () => c.tap("C", 70) };
     const out = [];

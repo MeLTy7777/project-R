@@ -2539,7 +2539,10 @@
             const gun = state.gun;
             const reload = state.slots.find(slot => slot.slot === "reload") || { state: "noGun", extra: {} };
             const reserve = reload.extra && Number.isFinite(reload.extra.reserve) ? reload.extra.reserve : 0;
-            const signature = JSON.stringify([gun.ammo, gun.capacity, gun.equipped, reload.state, reserve, state.radial.open]);
+            // 配置は「スキル枠がフィールド表示(6枠)か」で変わる。その表示への切り替えは 4 フレームに 1 回なので、最初の配置が通常表示の幅で行われ、
+            //   弾数などが変わるまで右へずれたままになることがあった。フィールド表示かどうかも署名に入れて、切り替わったら置き直す。
+            const fieldLayout = !!(this.parent && this.parent._skillHUD && this.parent._skillHUD._field);
+            const signature = JSON.stringify([gun.ammo, gun.capacity, gun.equipped, reload.state, reserve, state.radial.open, fieldLayout]);
             if (signature === this._signature) return;
             this._signature = signature;
             this.layout();
