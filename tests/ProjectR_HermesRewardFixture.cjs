@@ -5,6 +5,7 @@
 //   Lv3 の組は target: 3 を足す。台本に「区切りの仮の条件(セルフスイッチC)」と「同じ技の Lv2 を取得済み」の確認があることも調べる。
 //   ほかの指輪の組は ringId と mapId を足す(指定がなければ Hermes と Map012)。例: Apollo-1 は ringId: "apollo", mapId: 13。
 //   通信ランクの下限がある組は rankGate: { variableId, min } を足す(world() が既定でそのランクにする。rank で変える。出現条件の中身は、組のテストで確かめる)。
+//   Lv3 の組のうち「追加の本編の区切り(セルフスイッチC)」を持たない組(Apollo-3)は storyGate: false を足す(既定は、Lv3 なら true)。その組は、最初に所持の確認で始まる。
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -63,7 +64,7 @@ function load(w, text) {
 const raisedTextFor = (target, label) => `${label}が Lv${target} になった。`;
 const raisedText = label => raisedTextFor(TARGET, label);
 
-module.exports = function rewardSuite({ reward, standIn, skills, target = TARGET, ringId = "hermes", mapId = MAP, rankGate = null }) {
+module.exports = function rewardSuite({ reward, standIn, skills, target = TARGET, ringId = "hermes", mapId = MAP, rankGate = null, storyGate = target === 3 }) {
     const suiteMap = mapId === MAP ? MAP_FILE : json(`data/Map${String(mapId).padStart(3, "0")}.json`);
     const IDS = skills.map(s => s[0]);
     const prerequisite = target === 3 ? 2 : null;                     // Lv3 は、同じ技の Lv2 を取得済みであること
@@ -82,10 +83,12 @@ module.exports = function rewardSuite({ reward, standIn, skills, target = TARGET
         for (const c of list) if (c.code === 111 && c.parameters[0] === 12 && !scripts.includes(c.parameters[1])) bad("想定外の条件 " + c.parameters[1]);
         // スクリプト以外の条件は「0109 の値」と、Lv3 の「区切りの仮の条件(セルフスイッチC が OFF)」だけ
         const STORY_GATE = JSON.stringify([2, "C", 1]);
-        for (const c of list) if (c.code === 111 && ![1, 12].includes(c.parameters[0]) && !(prerequisite && JSON.stringify(c.parameters) === STORY_GATE)) bad("想定外の条件の種類 " + JSON.stringify(c.parameters));
+        for (const c of list) if (c.code === 111 && ![1, 12].includes(c.parameters[0]) && !(prerequisite && storyGate && JSON.stringify(c.parameters) === STORY_GATE)) bad("想定外の条件の種類 " + JSON.stringify(c.parameters));
         if (prerequisite) {
             const first = list.findIndex(c => ![108, 408].includes(c.code));
-            if (!list[first] || list[first].code !== 111 || JSON.stringify(list[first].parameters) !== STORY_GATE || !stops(branchOf(list, first).then)) bad("最初に、区切りの仮の条件が OFF なら中断する");
+            if (storyGate) {
+                if (!list[first] || list[first].code !== 111 || JSON.stringify(list[first].parameters) !== STORY_GATE || !stops(branchOf(list, first).then)) bad("最初に、区切りの仮の条件が OFF なら中断する");
+            } else if (!isScript(list[first], `!ProjectRCardDeck.hasPlayerRing("${ringId}")`) || !stops(branchOf(list, first).then)) bad("区切りの確認がない組は、最初に、所持の確認(持っていなければ中断)");
             const gates = list.map((c, i) => [c, i]).filter(([c]) => isScript(c, anyPrerequisiteScript));
             const scene = list.findIndex(c => c.code === 101 && c.indent === 0), call = list.findIndex(c => c.code === 357);
             if (gates.length !== 1 || !stops(branchOf(list, gates[0][1]).then) || !(branchOf(list, gates[0][1]).end < scene && scene < call)) bad(`場面の前に、Lv${prerequisite} の技が1つも無ければ中断する`);
@@ -158,7 +161,7 @@ module.exports = function rewardSuite({ reward, standIn, skills, target = TARGET
         assert.equal(ctx.$gameTemp.isPlaytest(), playtest);
         if (gate) ctx.$gameSelfSwitches.setValue([mapId, reward, "B"], true);
         if (rankGate && rank !== null) ctx.$gameVariables.setValue(rankGate.variableId, rank);
-        if (prerequisite && story) ctx.$gameSelfSwitches.setValue([mapId, reward, "C"], true);
+        if (prerequisite && storyGate && story) ctx.$gameSelfSwitches.setValue([mapId, reward, "C"], true);
         if (prerequisite && prereq) for (const id of IDS) setLevel(w, id, prerequisite);
         w.frames(3);
         w.calls = []; w.fake = null;
