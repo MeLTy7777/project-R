@@ -1,0 +1,101 @@
+{
+  "version": 1,
+  "status": "暫定(未承認の選択を含む)。この表は本編のイベントを作るための状態の約束で、ゲームは読み込まない",
+  "architecture": {
+    "communication": "マップのイベント(D11 の暫定の選択)",
+    "skillLevel": "既存のカードの保存レベル(新しい保存領域なし)",
+    "storyCompletion": "報酬イベントのセルフスイッチ A(D30 の暫定の選択)",
+    "rewardGroups": "設計書 4.8 節の 20 グループ"
+  },
+  "variables": {
+    "rank": {"apollo":101,"janus":102,"themis":103,"athena":104},
+    "result": 109,
+    "read": 110
+  },
+  "switches": [
+    {"id":2,"key":"hermesAcquiredM1","name":"PR本編_Hermes入手完了(M1)","setBy":"event:hermes-m1","purpose":"本編の物置で Hermes の指輪を入手した(M1)。AcquireHermesRing の後、主人公の所持を確認できた場合だけ ON。指輪の所持そのものとは別"},
+    {"id":3,"key":"hermesLv3Milestone","name":"PR本編_HermesLv3区切り(D29)","setBy":"unassigned","purpose":"Hermes-3・Hermes-4 を始められる本編の区切り。区切りが決まるまで ON にする場所を作らない"},
+    {"id":4,"key":"apolloPermission","name":"PR本編_指輪許可_Apollo","setBy":"event:ring-apollo","purpose":"Apollo の指輪の使用の許可の場面が成り立った。場面の最後でだけ ON"},
+    {"id":5,"key":"janusPermission","name":"PR本編_指輪許可_Janus","setBy":"event:ring-janus","purpose":"Janus の指輪の使用の許可の場面が成り立った。場面の最後でだけ ON"},
+    {"id":6,"key":"themisPermission","name":"PR本編_指輪許可_Themis","setBy":"event:ring-themis","purpose":"Themis の指輪の使用の許可の場面が成り立った。場面の最後でだけ ON"},
+    {"id":7,"key":"athenaPermission","name":"PR本編_指輪許可_Athena","setBy":"event:ring-athena","purpose":"Athena の指輪の使用の許可の場面が成り立った。場面の最後でだけ ON"},
+    {"id":8,"key":"apolloAcquired","name":"PR本編_指輪入手完了_Apollo","setBy":"command:AcquireRing(apollo).completedSwitchId","purpose":"Apollo の指輪を入手した。AcquireRing の結果が 1 か 2 のときだけ、コマンドが ON にする。指輪を仲間に渡しても ON のまま"},
+    {"id":9,"key":"janusAcquired","name":"PR本編_指輪入手完了_Janus","setBy":"command:AcquireRing(janus).completedSwitchId","purpose":"Janus の指輪を入手した。AcquireRing の結果が 1 か 2 のときだけ、コマンドが ON にする。指輪を仲間に渡しても ON のまま"},
+    {"id":10,"key":"themisAcquired","name":"PR本編_指輪入手完了_Themis","setBy":"command:AcquireRing(themis).completedSwitchId","purpose":"Themis の指輪を入手した。AcquireRing の結果が 1 か 2 のときだけ、コマンドが ON にする。指輪を仲間に渡しても ON のまま"},
+    {"id":11,"key":"athenaAcquired","name":"PR本編_指輪入手完了_Athena","setBy":"command:AcquireRing(athena).completedSwitchId","purpose":"Athena の指輪を入手した。AcquireRing の結果が 1 か 2 のときだけ、コマンドが ON にする。指輪を仲間に渡しても ON のまま"}
+  ],
+  "selfSwitches": {
+    "A": "グループ・イベントの物語の完了",
+    "B": "予約(任意の「場面を一度見た」。使うかは未決。今は使わない)",
+    "C": "予約(今は使わない)",
+    "D": "予約(今は使わない)",
+    "forbiddenPrefix": "SW_"
+  },
+  "acquisition": {
+    "apollo": {"rankVariableId":101,"provisionalRank":6,"requiredRank":null,"approved":false,"permissionSwitchId":4,"completedSwitchId":8,"event":"ring-apollo"},
+    "janus": {"rankVariableId":102,"provisionalRank":6,"requiredRank":null,"approved":false,"permissionSwitchId":5,"completedSwitchId":9,"event":"ring-janus"},
+    "themis": {"rankVariableId":103,"provisionalRank":5,"requiredRank":null,"approved":false,"permissionSwitchId":6,"completedSwitchId":10,"event":"ring-themis"},
+    "athena": {"rankVariableId":104,"provisionalRank":7,"requiredRank":null,"approved":false,"permissionSwitchId":7,"completedSwitchId":11,"event":"ring-athena"}
+  },
+  "rewardGroups": [
+    {"key":"hermes-1","ring":"hermes","group":1,"targetLevel":2,"skills":["hermes_sweep","hermes_issen","hermes_strength"],"rank":null,"switches":[2],"requiresOwnRing":true,"requiresLv2":false,"event":"reward-hermes-1","completion":"selfSwitchA"},
+    {"key":"hermes-2","ring":"hermes","group":2,"targetLevel":2,"skills":["hermes_zetsu","hermes_reed_flute"],"rank":null,"switches":[2],"requiresOwnRing":true,"requiresLv2":false,"event":"reward-hermes-2","completion":"selfSwitchA"},
+    {"key":"hermes-3","ring":"hermes","group":3,"targetLevel":3,"skills":["hermes_sweep","hermes_issen","hermes_strength"],"rank":null,"switches":[2,3],"requiresOwnRing":true,"requiresLv2":true,"event":"reward-hermes-3","completion":"selfSwitchA"},
+    {"key":"hermes-4","ring":"hermes","group":4,"targetLevel":3,"skills":["hermes_zetsu","hermes_reed_flute"],"rank":null,"switches":[2,3],"requiresOwnRing":true,"requiresLv2":true,"event":"reward-hermes-4","completion":"selfSwitchA"},
+    {"key":"apollo-1","ring":"apollo","group":1,"targetLevel":2,"skills":["apollo_golden_volley","apollo_eros_arrow","apollo_plague_rain"],"rank":null,"switches":[],"requiresOwnRing":true,"requiresLv2":false,"event":"reward-apollo-1","completion":"selfSwitchA"},
+    {"key":"apollo-2","ring":"apollo","group":2,"targetLevel":2,"skills":["apollo_lyre_rhythm","apollo_laurel_wreath"],"rank":{"variableId":101,"min":7},"switches":[],"requiresOwnRing":true,"requiresLv2":false,"event":"reward-apollo-2","completion":"selfSwitchA"},
+    {"key":"apollo-3","ring":"apollo","group":3,"targetLevel":3,"skills":["apollo_golden_volley","apollo_eros_arrow","apollo_plague_rain"],"rank":{"variableId":101,"min":9},"switches":[],"requiresOwnRing":true,"requiresLv2":true,"event":"reward-apollo-3","completion":"selfSwitchA"},
+    {"key":"apollo-4","ring":"apollo","group":4,"targetLevel":3,"skills":["apollo_lyre_rhythm","apollo_laurel_wreath"],"rank":{"variableId":101,"min":10},"switches":[],"requiresOwnRing":true,"requiresLv2":true,"event":"reward-apollo-4","completion":"selfSwitchA"},
+    {"key":"janus-1","ring":"janus","group":1,"targetLevel":2,"skills":["janus_dual_gate","janus_reflection","janus_boundary_slash"],"rank":null,"switches":[],"requiresOwnRing":true,"requiresLv2":false,"event":"reward-janus-1","completion":"selfSwitchA"},
+    {"key":"janus-2","ring":"janus","group":2,"targetLevel":2,"skills":["janus_closed_gate","janus_inversion"],"rank":{"variableId":102,"min":7},"switches":[],"requiresOwnRing":true,"requiresLv2":false,"event":"reward-janus-2","completion":"selfSwitchA"},
+    {"key":"janus-3","ring":"janus","group":3,"targetLevel":3,"skills":["janus_dual_gate","janus_reflection","janus_boundary_slash"],"rank":{"variableId":102,"min":9},"switches":[],"requiresOwnRing":true,"requiresLv2":true,"event":"reward-janus-3","completion":"selfSwitchA"},
+    {"key":"janus-4","ring":"janus","group":4,"targetLevel":3,"skills":["janus_closed_gate","janus_inversion"],"rank":{"variableId":102,"min":10},"switches":[],"requiresOwnRing":true,"requiresLv2":true,"event":"reward-janus-4","completion":"selfSwitchA"},
+    {"key":"themis-1","ring":"themis","group":1,"targetLevel":2,"skills":["themis_edict","themis_sin_mark","themis_verdict"],"rank":null,"switches":[],"requiresOwnRing":true,"requiresLv2":false,"event":"reward-themis-1","completion":"selfSwitchA"},
+    {"key":"themis-2","ring":"themis","group":2,"targetLevel":2,"skills":["themis_chain","themis_balance"],"rank":{"variableId":103,"min":7},"switches":[],"requiresOwnRing":true,"requiresLv2":false,"event":"reward-themis-2","completion":"selfSwitchA"},
+    {"key":"themis-3","ring":"themis","group":3,"targetLevel":3,"skills":["themis_edict","themis_sin_mark","themis_verdict"],"rank":{"variableId":103,"min":9},"switches":[],"requiresOwnRing":true,"requiresLv2":true,"event":"reward-themis-3","completion":"selfSwitchA"},
+    {"key":"themis-4","ring":"themis","group":4,"targetLevel":3,"skills":["themis_chain","themis_balance"],"rank":{"variableId":103,"min":10},"switches":[],"requiresOwnRing":true,"requiresLv2":true,"event":"reward-themis-4","completion":"selfSwitchA"},
+    {"key":"athena-1","ring":"athena","group":1,"targetLevel":2,"skills":["athena_spear_throw","athena_spear_circle","athena_shield_charge"],"rank":null,"switches":[],"requiresOwnRing":true,"requiresLv2":false,"event":"reward-athena-1","completion":"selfSwitchA"},
+    {"key":"athena-2","ring":"athena","group":2,"targetLevel":2,"skills":["athena_aegis","athena_counter"],"rank":{"variableId":104,"min":7},"switches":[],"requiresOwnRing":true,"requiresLv2":false,"event":"reward-athena-2","completion":"selfSwitchA"},
+    {"key":"athena-3","ring":"athena","group":3,"targetLevel":3,"skills":["athena_spear_throw","athena_spear_circle","athena_shield_charge"],"rank":{"variableId":104,"min":9},"switches":[],"requiresOwnRing":true,"requiresLv2":true,"event":"reward-athena-3","completion":"selfSwitchA"},
+    {"key":"athena-4","ring":"athena","group":4,"targetLevel":3,"skills":["athena_aegis","athena_counter"],"rank":{"variableId":104,"min":10},"switches":[],"requiresOwnRing":true,"requiresLv2":true,"event":"reward-athena-4","completion":"selfSwitchA"}
+  ],
+  "events": [
+    {"key":"hermes-m1","kind":"storyAcquisition","mapId":null,"eventId":null},
+    {"key":"comm-apollo","kind":"communicationRank","mapId":null,"eventId":null},
+    {"key":"comm-janus","kind":"communicationRank","mapId":null,"eventId":null},
+    {"key":"comm-themis","kind":"communicationRank","mapId":null,"eventId":null},
+    {"key":"comm-athena","kind":"communicationRank","mapId":null,"eventId":null},
+    {"key":"ring-apollo","kind":"ringAcquisition","mapId":null,"eventId":null},
+    {"key":"ring-janus","kind":"ringAcquisition","mapId":null,"eventId":null},
+    {"key":"ring-themis","kind":"ringAcquisition","mapId":null,"eventId":null},
+    {"key":"ring-athena","kind":"ringAcquisition","mapId":null,"eventId":null},
+    {"key":"reward-hermes-1","kind":"reward","mapId":null,"eventId":null},
+    {"key":"reward-hermes-2","kind":"reward","mapId":null,"eventId":null},
+    {"key":"reward-hermes-3","kind":"reward","mapId":null,"eventId":null},
+    {"key":"reward-hermes-4","kind":"reward","mapId":null,"eventId":null},
+    {"key":"reward-apollo-1","kind":"reward","mapId":null,"eventId":null},
+    {"key":"reward-apollo-2","kind":"reward","mapId":null,"eventId":null},
+    {"key":"reward-apollo-3","kind":"reward","mapId":null,"eventId":null},
+    {"key":"reward-apollo-4","kind":"reward","mapId":null,"eventId":null},
+    {"key":"reward-janus-1","kind":"reward","mapId":null,"eventId":null},
+    {"key":"reward-janus-2","kind":"reward","mapId":null,"eventId":null},
+    {"key":"reward-janus-3","kind":"reward","mapId":null,"eventId":null},
+    {"key":"reward-janus-4","kind":"reward","mapId":null,"eventId":null},
+    {"key":"reward-themis-1","kind":"reward","mapId":null,"eventId":null},
+    {"key":"reward-themis-2","kind":"reward","mapId":null,"eventId":null},
+    {"key":"reward-themis-3","kind":"reward","mapId":null,"eventId":null},
+    {"key":"reward-themis-4","kind":"reward","mapId":null,"eventId":null},
+    {"key":"reward-athena-1","kind":"reward","mapId":null,"eventId":null},
+    {"key":"reward-athena-2","kind":"reward","mapId":null,"eventId":null},
+    {"key":"reward-athena-3","kind":"reward","mapId":null,"eventId":null},
+    {"key":"reward-athena-4","kind":"reward","mapId":null,"eventId":null}
+  ],
+  "retiredEventSlots": [],
+  "knownHermesGrantEvents": [
+    {"mapId":1,"eventId":8,"command":"ProjectR_HermesProductionDeck.AcquireHermesRing","committed":true,"note":"DEV フィールド戦闘(入口)。本編のマップ"},
+    {"mapId":1,"eventId":9,"command":"ProjectR_MenuIntegration.GrantRing","committed":false,"note":"EV009。絵が無いイベント。27fcb40 には無く、未コミットの変更の中にある"},
+    {"mapId":7,"eventId":1,"command":"ProjectR_HermesProductionDeck.AcquireHermesRing","committed":true,"note":"TEST_SOUL A"},
+    {"mapId":7,"eventId":2,"command":"ProjectR_HermesProductionDeck.AcquireHermesRing","committed":true,"note":"TEST_SOUL B"},
+    {"mapId":7,"eventId":6,"command":"ProjectR_HermesProductionDeck.AcquireHermesRing","committed":false,"note":"TEST_SOUL F。27fcb40 には無く、未コミットの変更の中にある"}
+  ]
+}
